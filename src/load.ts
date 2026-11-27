@@ -3,13 +3,17 @@ import {
   byteSize,
   elapsed,
   ms,
+  nothingMeasured,
   type Outcome,
   paintRating,
   ratingLabel,
   SCHEMA_VERSION,
+  stoppedFields,
+  stoppedLine,
 } from "./format.ts";
+import { EXIT_INTERRUPTED } from "./live.ts";
 import type { ResolvedConfig } from "./load-config.ts";
-import type { Browser, Throttle } from "./page.ts";
+import { type Browser, eachUntilStopped, type Throttle } from "./page.ts";
 import { median, medianAbsoluteDeviation } from "./stats.ts";
 import {
   aligned,
@@ -43,6 +47,9 @@ interface LoadInput {
   runs: number;
   repeat: boolean;
   progress: Progress;
+  // Aborted by Ctrl-C: the load in flight stops, and the result is of
+  // the loads that finished.
+  signal?: AbortSignal;
 }
 
 interface MetricSummary {
@@ -151,22 +158,27 @@ export const throttleLabel = (throttle: Throttle): string =>
 
 export async function runLoad(input: LoadInput): Promise<Outcome> {
   const startMs = nowMs();
-  const runs: LoadRun[] = [];
-  for (let i = 0; i < input.runs; i++) {
-    const lcps = runs.flatMap((r) => r.vitals.lcp ?? []);
-    input.progress.step(
-      i === 0
-        ? `load 1 of ${input.runs}, starting the browser`
-        : `load ${i + 1} of ${input.runs}${lcps.length > 0 ? `${SEPARATOR}LCP so far ${ms(median(lcps))}` : ""}`,
-      i / input.runs,
-    );
-    runs.push(
-      await measureLoad(input.url, input.config, {
+  const { runs, stopped } = await eachUntilStopped<LoadRun>(
+    input.runs,
+    (i, done) => {
+      const lcps = done.flatMap((r) => r.vitals.lcp ?? []);
+      input.progress.step(
+        i === 0
+          ? `load 1 of ${input.runs}, starting the browser`
+          : `load ${i + 1} of ${input.runs}${lcps.length > 0 ? `${SEPARATOR}LCP so far ${ms(median(lcps))}` : ""}`,
+        i / input.runs,
+      );
+      return measureLoad(input.url, input.config, {
         browser: input.browser,
         throttle: input.throttle,
         repeat: input.repeat,
-      }),
-    );
+        ...(input.signal !== undefined && { signal: input.signal }),
+      });
+    },
+  );
+  const visitNoun = input.repeat ? "repeat visit" : "load";
+  if (runs.length === 0) {
+    return nothingMeasured("load", input.runs, visitNoun, nowMs() - startMs);
   }
   const metrics = metricsFor(input.config).map((metric) =>
     summarizeMetric(
@@ -191,22 +203,23 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
           input.url,
           input.browser,
           throttleLabel(input.throttle),
-          `median of ${plural(input.runs, visit)}`,
+          `median of ${plural(runs.length, visit)}`,
         ]),
       ),
     ].join("\n");
   const transferred = transferredDetail(bytesByType);
   return {
-    exitCode: 0,
+    exitCode: stopped ? EXIT_INTERRUPTED : 0,
     json: {
       schemaVersion: SCHEMA_VERSION,
       ok: true,
       command: "load",
+      ...(stopped && stoppedFields(input.runs)),
       url: input.url,
       browser: input.browser,
       throttle: input.throttle,
       visit: input.repeat ? "repeat" : "cold",
-      runs: input.runs,
+      runs: runs.length,
       config: input.config.file ?? null,
       metrics,
       bytesByType,
@@ -216,6 +229,9 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
     },
     text(format, paint) {
       const header = headerOf(paint, format === "human");
+      const stop = stopped
+        ? [stoppedLine(paint, runs.length, input.runs, visitNoun, elapsedMs)]
+        : [];
       if (format === "agent") {
         return [
           header,
@@ -226,6 +242,7 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
           ),
           `Transferred ${byteSize(transferredBytes)} (${transferred})`,
           `Requests ${requestsLine(requests)}`,
+          ...stop,
         ].join("\n");
       }
       // A reason goes under its row, so a long one can't push the table
@@ -284,18 +301,23 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
         ...withNotes(withGutter(aligned(rows, [1, 2]), marks), notes),
         "",
         // Success said in words, when every Core Web Vital was measured
-        // and each is good.
-        allVitalsGood(metrics)
-          ? closingLine(
-              paint,
-              "Vitals pass",
-              `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, input.repeat ? "repeat visit" : "load")}`,
-            )
-          : closingLine(
-              paint,
-              `measured in ${elapsed(elapsedMs)}`,
-              plural(input.runs, input.repeat ? "repeat visit" : "load"),
-            ),
+        // and each is good; a stopped run says only how far it got.
+        ...stop,
+        ...(stopped
+          ? []
+          : [
+              allVitalsGood(metrics)
+                ? closingLine(
+                    paint,
+                    "Vitals pass",
+                    `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, visitNoun)}`,
+                  )
+                : closingLine(
+                    paint,
+                    `measured in ${elapsed(elapsedMs)}`,
+                    plural(input.runs, visitNoun),
+                  ),
+            ]),
       ].join("\n");
     },
   };

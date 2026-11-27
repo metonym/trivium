@@ -3,19 +3,24 @@ import { TriviumError } from "./errors.ts";
 import {
   elapsed,
   ms,
+  nothingMeasured,
   type Outcome,
   paintRating,
   ratingLabel,
   SCHEMA_VERSION,
+  stoppedFields,
+  stoppedLine,
 } from "./format.ts";
+import { EXIT_INTERRUPTED } from "./live.ts";
 import type { ResolvedConfig } from "./load-config.ts";
 import { contextLine, throttleLabel } from "./load.ts";
 import {
   afterInteraction,
   type Browser,
-  openPage,
+  eachUntilStopped,
   type Throttle,
   waitFor,
+  withPage,
 } from "./page.ts";
 import { median, medianAbsoluteDeviation } from "./stats.ts";
 import {
@@ -59,6 +64,9 @@ interface InteractionsInput {
   // while showing a spinner: the loader column shows it.
   early: boolean;
   progress: Progress;
+  // Aborted by Ctrl-C: the run in flight stops, and the result is of the
+  // runs that finished.
+  signal?: AbortSignal;
 }
 
 // Latency per interaction is the longest Event Timing entry sharing its
@@ -166,67 +174,70 @@ interface StepRun {
   movers: [string, number][];
 }
 
-async function runOnce(input: InteractionsInput): Promise<{
+interface Run {
   steps: StepRun[];
   inpMs: number;
   loaderBeforeFirstMs: number;
-}> {
-  const page = await openPage({
-    browser: input.browser,
-    throttle: input.throttle,
-    initScript: observer(input.config.loaders),
-  });
-  try {
-    await page.navigate(input.url);
-    await waitFor(
-      page.view,
-      readyExpression(input.config),
-      readyName(input.config),
-    );
-    // Like a person reading first, while idle-time work settles.
-    if (!input.early) await page.settle();
-    const startsMs: number[] = [];
-    for (const step of input.config.steps) {
-      startsMs.push(await page.view.evaluate<number>("performance.now()"));
-      try {
-        await step.run(page.view);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new TriviumError(
-          "TV_CONFIG",
-          `trivium interactions: step ${JSON.stringify(step.label)} failed: ${message}: check its selector in the config`,
-          { cause: error },
-        );
-      }
-      await afterInteraction(page);
-    }
-    await page.settle({ quietMs: 300 });
-    const r = await page.view.evaluate<Collected>(COLLECT);
-    const entries = assignToSteps(r.entries, (e) => e.start, startsMs, r.now);
-    const shifts = assignToSteps(r.shifts, ([t]) => t, startsMs, r.now);
-    const steps = startsMs.map((from, i): StepRun => {
-      const to = startsMs[i + 1] ?? r.now;
-      const durations = (entries[i] ?? []).map((e) => e.duration);
-      const inStep = shifts[i] ?? [];
-      return {
-        latencyMs: durations.length ? Math.max(...durations) : 0,
-        loaderMs: overlapMs(r.spans, from, to),
-        shift: inStep.reduce((sum, [, v]) => sum + v, 0),
-        movers: inStep.map(([, v, where]) => [where, v]),
-      };
-    });
-    return {
-      steps,
-      // Under 50 interactions, INP is the worst one.
-      inpMs: r.entries.length
-        ? Math.max(...r.entries.map((e) => e.duration))
-        : 0,
-      loaderBeforeFirstMs: overlapMs(r.spans, 0, startsMs[0] ?? r.now),
-    };
-  } finally {
-    page.close();
-  }
 }
+
+const runOnce = (input: InteractionsInput): Promise<Run> =>
+  withPage(
+    {
+      browser: input.browser,
+      throttle: input.throttle,
+      initScript: observer(input.config.loaders),
+    },
+    async (page) => {
+      await page.navigate(input.url);
+      await waitFor(
+        page.view,
+        readyExpression(input.config),
+        readyName(input.config),
+      );
+      // Like a person reading first, while idle-time work settles.
+      if (!input.early) await page.settle();
+      const startsMs: number[] = [];
+      for (const step of input.config.steps) {
+        startsMs.push(await page.view.evaluate<number>("performance.now()"));
+        try {
+          await step.run(page.view);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          throw new TriviumError(
+            "TV_CONFIG",
+            `trivium interactions: step ${JSON.stringify(step.label)} failed: ${message}: check its selector in the config`,
+            { cause: error },
+          );
+        }
+        await afterInteraction(page);
+      }
+      await page.settle({ quietMs: 300 });
+      const r = await page.view.evaluate<Collected>(COLLECT);
+      const entries = assignToSteps(r.entries, (e) => e.start, startsMs, r.now);
+      const shifts = assignToSteps(r.shifts, ([t]) => t, startsMs, r.now);
+      const steps = startsMs.map((from, i): StepRun => {
+        const to = startsMs[i + 1] ?? r.now;
+        const durations = (entries[i] ?? []).map((e) => e.duration);
+        const inStep = shifts[i] ?? [];
+        return {
+          latencyMs: durations.length ? Math.max(...durations) : 0,
+          loaderMs: overlapMs(r.spans, from, to),
+          shift: inStep.reduce((sum, [, v]) => sum + v, 0),
+          movers: inStep.map(([, v, where]) => [where, v]),
+        };
+      });
+      return {
+        steps,
+        // Under 50 interactions, INP is the worst one.
+        inpMs: r.entries.length
+          ? Math.max(...r.entries.map((e) => e.duration))
+          : 0,
+        loaderBeforeFirstMs: overlapMs(r.spans, 0, startsMs[0] ?? r.now),
+      };
+    },
+    input.signal,
+  );
 
 export async function runInteractions(
   input: InteractionsInput,
@@ -238,13 +249,20 @@ export async function runInteractions(
     );
   }
   const startMs = nowMs();
-  const runs: Awaited<ReturnType<typeof runOnce>>[] = [];
-  for (let i = 0; i < input.runs; i++) {
+  const { runs, stopped } = await eachUntilStopped(input.runs, (i) => {
     input.progress.step(
       `run ${i + 1} of ${input.runs}${i === 0 ? ", starting the browser" : `${SEPARATOR}${plural(input.config.steps.length, "step")} each`}`,
       i / input.runs,
     );
-    runs.push(await runOnce(input));
+    return runOnce(input);
+  });
+  if (runs.length === 0) {
+    return nothingMeasured(
+      "interactions",
+      input.runs,
+      "run",
+      nowMs() - startMs,
+    );
   }
   const shiftsMeasured = input.browser === "chrome";
   const loadersSet = input.config.loaders.length > 0;
@@ -253,7 +271,7 @@ export async function runInteractions(
     const moved = new Map<string, number>();
     for (const run of each) {
       for (const [where, v] of run.movers) {
-        moved.set(where, (moved.get(where) ?? 0) + v / input.runs);
+        moved.set(where, (moved.get(where) ?? 0) + v / runs.length);
       }
     }
     const [top] = [...moved].sort((a, b) => b[1] - a[1]);
@@ -280,28 +298,29 @@ export async function runInteractions(
   const elapsedMs = nowMs() - startMs;
   const headerOf = (paint: Paint, human: boolean) =>
     [
-      `INP ${withNoise(inpMs, inpNoiseMs, input.runs)} ${paintRating(paint, inpRating)(human ? ratingLabel(inpRating) : inpRating)}${SEPARATOR}${plural(steps.length, "step")}`,
+      `INP ${withNoise(inpMs, inpNoiseMs, runs.length)} ${paintRating(paint, inpRating)(human ? ratingLabel(inpRating) : inpRating)}${SEPARATOR}${plural(steps.length, "step")}`,
       paint.dim(
         contextLine([
           input.url,
           input.browser,
           throttleLabel(input.throttle),
           input.early ? "from the ready mark" : "",
-          `median of ${plural(input.runs, "run")}`,
+          `median of ${plural(runs.length, "run")}`,
         ]),
       ),
     ].join("\n");
   return {
-    exitCode: 0,
+    exitCode: stopped ? EXIT_INTERRUPTED : 0,
     json: {
       schemaVersion: SCHEMA_VERSION,
       ok: true,
       command: "interactions",
+      ...(stopped && stoppedFields(input.runs)),
       url: input.url,
       browser: input.browser,
       throttle: input.throttle,
       early: input.early,
-      runs: input.runs,
+      runs: runs.length,
       config: input.config.file ?? null,
       inpMs,
       inpNoiseMs,
@@ -316,7 +335,7 @@ export async function runInteractions(
     text(format, paint) {
       const header = headerOf(paint, format === "human");
       // Noise is its own column, so latencies line up on their units.
-      const noisy = input.runs >= 2;
+      const noisy = runs.length >= 2;
       const head = ["step", "latency"];
       if (noisy) head.push("noise");
       if (loadersSet) head.push("loader");
@@ -370,10 +389,13 @@ export async function runInteractions(
           header,
           ...steps.map(
             (st) =>
-              `${st.label}: latency ${withNoise(st.latencyMs, st.latencyNoiseMs, input.runs)}${st.loaderMs === null ? "" : `, loader ${ms(st.loaderMs)}`}${st.shift === null ? "" : `, shift ${st.shift.toFixed(3)}`}`,
+              `${st.label}: latency ${withNoise(st.latencyMs, st.latencyNoiseMs, runs.length)}${st.loaderMs === null ? "" : `, loader ${ms(st.loaderMs)}`}${st.shift === null ? "" : `, shift ${st.shift.toFixed(3)}`}`,
           ),
           ...moved,
           ...notes,
+          ...(stopped
+            ? [stoppedLine(paint, runs.length, input.runs, "run", elapsedMs)]
+            : []),
         ].join("\n");
       }
       const numeric = head.map((_, i) => i).slice(1);
@@ -383,17 +405,19 @@ export async function runInteractions(
         ...withNotes(withGutter(aligned(rows, numeric), marks), below),
         ...(notes.length > 0 ? ["", ...notes.map((n) => `  ${n}`)] : []),
         "",
-        inpRating === "good"
-          ? closingLine(
-              paint,
-              "Steps pass",
-              `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, "run")}`,
-            )
-          : closingLine(
-              paint,
-              `measured in ${elapsed(elapsedMs)}`,
-              `${plural(input.runs, "run")} of ${plural(steps.length, "step")}`,
-            ),
+        stopped
+          ? stoppedLine(paint, runs.length, input.runs, "run", elapsedMs)
+          : inpRating === "good"
+            ? closingLine(
+                paint,
+                "Steps pass",
+                `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, "run")}`,
+              )
+            : closingLine(
+                paint,
+                `measured in ${elapsed(elapsedMs)}`,
+                `${plural(input.runs, "run")} of ${plural(steps.length, "step")}`,
+              ),
       ].join("\n");
     },
   };

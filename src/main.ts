@@ -14,14 +14,22 @@ import {
 } from "./format.ts";
 import { helpText } from "./help.ts";
 import { runInteractions } from "./interactions.ts";
+import {
+  ASCII_GLYPHS,
+  createStatusLine,
+  handleInterrupt,
+  type LiveOptions,
+  type SignalTarget,
+  UNICODE_GLYPHS,
+  wantsAscii,
+  wantsRedraw,
+} from "./live.ts";
 import { loadConfig, type ResolvedConfig } from "./load-config.ts";
 import { runLoad } from "./load.ts";
 import type { Throttle } from "./page.ts";
 import {
   createPaint,
-  createProgress,
   fitTerminal,
-  isDumb,
   type Paint,
   PLAIN,
   type Progress,
@@ -37,6 +45,11 @@ interface Io {
   stderrIsTerminal?: boolean;
   // Writes to stderr without a newline, for the progress line.
   progressWrite?: (text: string) => void;
+  // The terminals' widths now, so no line is wider.
+  stdoutColumns?: () => number | undefined;
+  stderrColumns?: () => number | undefined;
+  // Where Ctrl-C and SIGTERM arrive; without it, nothing handles them.
+  signals?: SignalTarget;
 }
 
 const DEFAULT_RUNS = { load: 5, compare: 7, interactions: 3 } as const;
@@ -57,11 +70,17 @@ function urlOf(args: Args, config: ResolvedConfig): string {
 const throttleOf = (args: Args): Throttle =>
   args.throttle ?? (args.browser === "chrome" ? "mobile" : "none");
 
+// Only the commands that drive a browser handle Ctrl-C, since they run
+// for seconds or minutes and the runs that finished are worth printing.
+const MEASURING = new Set(["load", "compare", "interactions"]);
+
 async function run(
   args: Args,
   cwd: string,
   progress: Progress,
+  signal?: AbortSignal,
 ): Promise<Outcome> {
+  const stoppable = signal === undefined ? {} : { signal };
   const config = await loadConfig(args.config, cwd);
   const browser = args.browser;
   const throttle = throttleOf(args);
@@ -81,6 +100,7 @@ async function run(
         runs: args.runs ?? DEFAULT_RUNS.load,
         repeat: args.repeat,
         progress,
+        ...stoppable,
       });
     case "compare":
       return runCompare({
@@ -93,6 +113,7 @@ async function run(
         repeat: args.repeat,
         immutable: args.immutable,
         progress,
+        ...stoppable,
       });
     case "interactions":
       return runInteractions({
@@ -103,6 +124,7 @@ async function run(
         runs: args.runs ?? DEFAULT_RUNS.interactions,
         early: args.early,
         progress,
+        ...stoppable,
       });
     case "bundle":
       return runBundle({
@@ -170,10 +192,13 @@ export async function main(
     isTerminal: process.stdout.isTTY === true,
     stderrIsTerminal: process.stderr.isTTY === true,
     progressWrite: (text) => void process.stderr.write(text),
+    stdoutColumns: () => process.stdout.columns,
+    stderrColumns: () => process.stderr.columns,
+    signals: process,
   },
   env: Readonly<Record<string, string | undefined>> = processEnv(),
   cwd: string = workingDirectory(),
-): Promise<0 | 1 | 2> {
+): Promise<0 | 1 | 2 | 130> {
   const errorPaint = wantsColor(
     forcedIn(argv),
     io.stderrIsTerminal === true,
@@ -202,7 +227,7 @@ export async function main(
       fitTerminal(
         helpText(commandIn(argv), outPaint),
         io.isTerminal === true,
-        process.stdout.columns,
+        io.stdoutColumns?.(),
       ),
     );
     return 0;
@@ -225,26 +250,80 @@ export async function main(
   // terminal, never for a coding agent or a format a program reads.
   const progress =
     io.progressWrite !== undefined &&
-    io.stderrIsTerminal === true &&
-    !isDumb(env) &&
     format === "human" &&
-    agentVariable(env) === undefined
-      ? createProgress(io.progressWrite, errorPaint, nowMs)
+    wantsRedraw(
+      io.stderrIsTerminal === true,
+      env,
+      agentVariable(env) !== undefined,
+    )
+      ? statusProgress({
+          write: io.progressWrite,
+          redraw: true,
+          paint: errorPaint,
+          glyphs: wantsAscii(env) ? ASCII_GLYPHS : UNICODE_GLYPHS,
+          nowMs,
+          ...(io.stderrColumns !== undefined && { columns: io.stderrColumns }),
+        })
       : SILENT;
+  // The first Ctrl-C stops the load in flight and closes its page, so the
+  // runs that finished print as the result, marked stopped, and it exits
+  // 130 once they have. A second exits at once.
+  const printed = Promise.withResolvers<void>();
+  const interrupt =
+    io.signals !== undefined && MEASURING.has(args.command ?? "")
+      ? handleInterrupt({
+          process: io.signals,
+          write: io.progressWrite ?? (() => {}),
+          terminal: io.stderrIsTerminal === true,
+          onStop: () => printed.promise,
+        })
+      : undefined;
   try {
-    const outcome = await run(args, cwd, progress).finally(() =>
-      progress.clear(),
+    const outcome = await run(args, cwd, progress, interrupt?.signal).finally(
+      () => progress.clear(),
     );
     // Color is for the human format only: the agent format and JSON are
-    // read by programs.
+    // read by programs. On a terminal, a line wider than it, such as a
+    // long URL's context line, wraps at a word rather than mid-word.
     io.stdout(
       format === "json"
         ? JSON.stringify(outcome.json)
-        : outcome.text(format, format === "human" ? outPaint : PLAIN),
+        : format === "human"
+          ? fitTerminal(
+              outcome.text(format, outPaint),
+              io.isTerminal === true,
+              io.stdoutColumns?.(),
+            )
+          : outcome.text(format, PLAIN),
     );
     return outcome.exitCode;
   } catch (error) {
     printError(toTriviumError(error), format, io, errorPaint);
     return 2;
+  } finally {
+    printed.resolve();
+    interrupt?.dispose();
   }
+}
+
+const BAR_WIDTH = 20;
+
+// whitney's status line, so the progress line keeps the time every live
+// line here keeps: it appears after 300 ms, redraws at most 10 times a
+// second in one frame, fits the terminal's width, and hides the cursor
+// while it shows. The bar in it is trivium's (style/README.md).
+function statusProgress(options: LiveOptions): Progress {
+  const { paint } = options;
+  const status = createStatusLine("", options);
+  return {
+    step(text, doneRatio) {
+      const done = Math.round(Math.min(1, Math.max(0, doneRatio)) * BAR_WIDTH);
+      // Done and to-do differ in shape as well as color, so the bar
+      // reads without color too.
+      const bar =
+        paint.good("━".repeat(done)) + paint.dim("─".repeat(BAR_WIDTH - done));
+      status.update(`${bar}  ${text}`);
+    },
+    clear: () => status.clear(),
+  };
 }

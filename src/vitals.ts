@@ -1,5 +1,5 @@
 import type { ResolvedConfig } from "./load-config.ts";
-import { type Browser, openPage, type Throttle, waitFor } from "./page.ts";
+import { type Browser, type Throttle, waitFor, withPage } from "./page.ts";
 
 type MetricKey =
   | "ttfb"
@@ -215,90 +215,94 @@ interface LoadOptions {
   throttle: Throttle;
   // A second visit with a warm cache, instead of a cold first one.
   repeat: boolean;
+  // Aborted by Ctrl-C: the page closes and the load rejects with Stopped.
+  signal?: AbortSignal;
 }
 
 // A fresh view per load, since a reused one keeps fonts and
 // compiled code.
-export async function measureLoad(
+export function measureLoad(
   url: string,
   config: ResolvedConfig,
   options: LoadOptions,
 ): Promise<LoadRun> {
-  const page = await openPage({
-    browser: options.browser,
-    throttle: options.throttle,
-    initScript: observer(config),
-    cache: options.repeat,
-  });
-  try {
-    const bytesByType: Record<string, number> = {};
-    const requests: Requests = { network: 0, revalidated: 0, cache: 0 };
-    let measuring = !options.repeat;
-    if (page.browser === "chrome") {
-      const types = new Map<string, string>();
-      const servedFromCache = new Set<string>();
-      page.view.addEventListener<{ requestId: string }>(
-        "Network.requestServedFromCache",
-        (event) => servedFromCache.add(event.data.requestId),
-      );
-      page.view.addEventListener<CdpResponse>(
-        "Network.responseReceived",
-        ({ data }) => {
-          if (!measuring || data.response.url.startsWith("data:")) return;
-          // A `<link rel="prefetch">` is typed "Other", so a script URL
-          // names it.
-          const prefetched =
-            data.type === "Other" && SCRIPT_URL.test(data.response.url);
-          types.set(
-            data.requestId,
-            prefetched ? "Script (prefetched)" : data.type,
-          );
-          if (
-            servedFromCache.has(data.requestId) ||
-            data.response.fromDiskCache === true
-          ) {
-            requests.cache++;
-          } else if (data.response.status === 304) requests.revalidated++;
-          else requests.network++;
-        },
-      );
-      page.view.addEventListener<{
-        requestId: string;
-        encodedDataLength: number;
-      }>("Network.loadingFinished", ({ data }) => {
-        const type = types.get(data.requestId);
-        if (type !== undefined) {
-          bytesByType[type] = (bytesByType[type] ?? 0) + data.encodedDataLength;
-        }
-      });
-    }
-    if (options.repeat) {
-      await page.navigate(url);
-      await waitFor(page.view, `document.readyState === "complete"`, "load");
-      // Idle-time prefetches fill the cache too.
-      await page.settle();
-      measuring = true;
-    }
-    await page.navigate(url);
-    await waitFor(
-      page.view,
-      "window.__vitals?.fcp !== undefined",
-      "a first paint",
-    );
-    // Late work, such as hydration and idle-time imports, finishes first.
-    await page.settle();
-    const vitals = await page.view.evaluate<Vitals>(summarize(config));
-    if (page.browser === "webkit") {
-      for (const r of await page.view.evaluate<Resource[]>(RESOURCES)) {
-        if (r.status === 304) requests.revalidated++;
-        else if (r.bytes === 0) requests.cache++;
-        else requests.network++;
-        bytesByType[r.type] = (bytesByType[r.type] ?? 0) + r.bytes;
+  return withPage(
+    {
+      browser: options.browser,
+      throttle: options.throttle,
+      initScript: observer(config),
+      cache: options.repeat,
+    },
+    async (page) => {
+      const bytesByType: Record<string, number> = {};
+      const requests: Requests = { network: 0, revalidated: 0, cache: 0 };
+      let measuring = !options.repeat;
+      if (page.browser === "chrome") {
+        const types = new Map<string, string>();
+        const servedFromCache = new Set<string>();
+        page.view.addEventListener<{ requestId: string }>(
+          "Network.requestServedFromCache",
+          (event) => servedFromCache.add(event.data.requestId),
+        );
+        page.view.addEventListener<CdpResponse>(
+          "Network.responseReceived",
+          ({ data }) => {
+            if (!measuring || data.response.url.startsWith("data:")) return;
+            // A `<link rel="prefetch">` is typed "Other", so a script URL
+            // names it.
+            const prefetched =
+              data.type === "Other" && SCRIPT_URL.test(data.response.url);
+            types.set(
+              data.requestId,
+              prefetched ? "Script (prefetched)" : data.type,
+            );
+            if (
+              servedFromCache.has(data.requestId) ||
+              data.response.fromDiskCache === true
+            ) {
+              requests.cache++;
+            } else if (data.response.status === 304) requests.revalidated++;
+            else requests.network++;
+          },
+        );
+        page.view.addEventListener<{
+          requestId: string;
+          encodedDataLength: number;
+        }>("Network.loadingFinished", ({ data }) => {
+          const type = types.get(data.requestId);
+          if (type !== undefined) {
+            bytesByType[type] =
+              (bytesByType[type] ?? 0) + data.encodedDataLength;
+          }
+        });
       }
-      for (const key of WEBKIT_LACKS.keys()) delete vitals[key];
-    }
-    return { vitals, bytesByType, requests };
-  } finally {
-    page.close();
-  }
+      if (options.repeat) {
+        await page.navigate(url);
+        await waitFor(page.view, `document.readyState === "complete"`, "load");
+        // Idle-time prefetches fill the cache too.
+        await page.settle();
+        measuring = true;
+      }
+      await page.navigate(url);
+      await waitFor(
+        page.view,
+        "window.__vitals?.fcp !== undefined",
+        "a first paint",
+      );
+      // Late work, such as hydration and idle-time imports, finishes first.
+      await page.settle();
+      const vitals = await page.view.evaluate<Vitals>(summarize(config));
+      if (page.browser === "webkit") {
+        for (const r of await page.view.evaluate<Resource[]>(RESOURCES)) {
+          if (r.status === 304) requests.revalidated++;
+          else if (r.bytes === 0) requests.cache++;
+          else requests.network++;
+          bytesByType[r.type] = (bytesByType[r.type] ?? 0) + r.bytes;
+        }
+        for (const key of WEBKIT_LACKS.keys()) delete vitals[key];
+      }
+      return { vitals, bytesByType, requests };
+    },
+    options.signal,
+  );
 }

@@ -6,10 +6,14 @@ import { TriviumError } from "./errors.ts";
 import {
   byteSize,
   elapsed,
+  nothingMeasured,
   type Outcome,
   paintChange,
   SCHEMA_VERSION,
+  stoppedFields,
+  stoppedLine,
 } from "./format.ts";
+import { EXIT_INTERRUPTED } from "./live.ts";
 import type { ResolvedConfig } from "./load-config.ts";
 import {
   contextLine,
@@ -19,7 +23,7 @@ import {
   throttleLabel,
   valueOf,
 } from "./load.ts";
-import type { Browser, Throttle } from "./page.ts";
+import { type Browser, eachUntilStopped, type Throttle } from "./page.ts";
 import { type BuildServer, serveBuild } from "./serve.ts";
 import { alternatingOrder, isNoise, median } from "./stats.ts";
 import {
@@ -51,6 +55,9 @@ interface CompareInput {
   // Serve B's hashed assets with a year-long immutable cache, so
   // `compare dist dist --repeat --immutable` measures that header.
   immutable: boolean;
+  // Aborted by Ctrl-C: the load in flight stops, and the result is of
+  // the loads that finished, once each side has one.
+  signal?: AbortSignal;
 }
 
 const HTTP = /^https?:\/\//;
@@ -133,29 +140,44 @@ export async function runCompare(input: CompareInput): Promise<Outcome> {
       browser: input.browser,
       throttle: input.throttle,
       repeat: input.repeat,
+      ...(input.signal !== undefined && { signal: input.signal }),
     };
     // One unrecorded load of each side first, so neither pays for a
     // cold browser.
     const total = 2 * input.runs + 2;
-    let done = 0;
-    for (const side of sides) {
+    const warm = await eachUntilStopped(sides.length, (i) => {
+      const side = sides[i];
       input.progress.step(
-        `warming up ${side.name}${done === 0 ? ", starting the browser" : ""}`,
-        done++ / total,
+        `warming up ${side?.name ?? ""}${i === 0 ? ", starting the browser" : ""}`,
+        i / total,
       );
-      await measureLoad(side.url, input.config, options);
-    }
+      return measureLoad(side?.url ?? "", input.config, options);
+    });
+    const order = alternatingOrder(input.runs);
+    const measured = warm.stopped
+      ? { runs: [], stopped: true }
+      : await eachUntilStopped(order.length, (i) => {
+          const side = sides[order[i] ?? 0];
+          input.progress.step(
+            `load ${i + 1} of ${total - 2}${SEPARATOR}${side?.name ?? ""}`,
+            (i + 2) / total,
+          );
+          return measureLoad(side?.url ?? "", input.config, options);
+        });
     const runs: [LoadRun[], LoadRun[]] = [[], []];
-    for (const s of alternatingOrder(input.runs)) {
-      const side = sides[s];
-      if (!side) continue;
-      input.progress.step(
-        `load ${done - 1} of ${total - 2}${SEPARATOR}${side.name}`,
-        done++ / total,
-      );
-      runs[s].push(await measureLoad(side.url, input.config, options));
+    for (const [i, run] of measured.runs.entries()) {
+      runs[order[i] ?? 0].push(run);
     }
-    return report(input, sides, runs, nowMs() - startMs);
+    if (runs[0].length === 0 || runs[1].length === 0) {
+      return nothingMeasured(
+        "compare",
+        total - 2,
+        "load",
+        nowMs() - startMs,
+        measured.runs.length,
+      );
+    }
+    return report(input, sides, runs, nowMs() - startMs, measured.stopped);
   } finally {
     for (const side of sides) side.server?.stop();
   }
@@ -166,6 +188,7 @@ function report(
   sides: readonly Side[],
   [a, b]: readonly [LoadRun[], LoadRun[]],
   elapsedMs: number,
+  stopped: boolean,
 ): Outcome {
   const metrics = metricsFor(input.config).map((metric) => {
     const values = (runs: readonly LoadRun[]) =>
@@ -235,22 +258,23 @@ function report(
         contextLine([
           input.browser,
           throttleLabel(input.throttle),
-          `median of ${input.runs} alternating ${visits} each`,
+          `median of ${a.length === b.length ? a.length : `${a.length} and ${b.length}`} alternating ${visits} each`,
         ]),
       ),
     ].join("\n");
   return {
-    exitCode: 0,
+    exitCode: stopped ? EXIT_INTERRUPTED : 0,
     json: {
       schemaVersion: SCHEMA_VERSION,
       ok: true,
       command: "compare",
+      ...(stopped && stoppedFields(input.runs)),
       a: { target: sides[0]?.target ?? "", url: sides[0]?.url ?? "" },
       b: { target: sides[1]?.target ?? "", url: sides[1]?.url ?? "" },
       browser: input.browser,
       throttle: input.throttle,
       visit: input.repeat ? "repeat" : "cold",
-      runs: input.runs,
+      runs: Math.min(a.length, b.length),
       config: input.config.file ?? null,
       summary: { compared, changed, better: better.length, worse },
       metrics,
@@ -260,6 +284,10 @@ function report(
     },
     text(format, paint) {
       const header = headerOf(paint);
+      const done = a.length + b.length;
+      const stop = stopped
+        ? [stoppedLine(paint, done, 2 * input.runs, "load", elapsedMs)]
+        : [];
       const lines = [
         header,
         `A  ${sides[0]?.target ?? ""}`,
@@ -280,6 +308,7 @@ function report(
           `Transferred ${byteSize(transferredBytes.a)} → ${byteSize(transferredBytes.b)}`,
           `Requests A ${requestsLine(requests.a)}`,
           `Requests B ${requestsLine(requests.b)}`,
+          ...stop,
         );
         return lines.join("\n");
       }
@@ -354,26 +383,32 @@ function report(
         ),
         paint.dim("  under 2%, or too small to show"),
         "",
-        // A clean win names its two biggest gains.
-        worse === 0 && better.length > 0
-          ? closingLine(
-              paint,
-              `B improves: ${[...better]
-                .sort(
-                  (x, y) =>
-                    GAIN_ORDER.indexOf(x.key) - GAIN_ORDER.indexOf(y.key),
-                )
-                .slice(0, 2)
-                .map((m) => `${m.label} ${changeOf(m)}`)
-                .join(SEPARATOR)}`,
-              `measured in ${elapsed(elapsedMs)}`,
-            )
-          : closingLine(
-              paint,
-              `measured in ${elapsed(elapsedMs)}`,
-              `${2 * input.runs + 2} loads, A and B alternating`,
-            ),
+        // A clean win names its two biggest gains; a stopped run says
+        // only how far it got.
+        ...stop,
       );
+      if (!stopped) {
+        lines.push(
+          worse === 0 && better.length > 0
+            ? closingLine(
+                paint,
+                `B improves: ${[...better]
+                  .sort(
+                    (x, y) =>
+                      GAIN_ORDER.indexOf(x.key) - GAIN_ORDER.indexOf(y.key),
+                  )
+                  .slice(0, 2)
+                  .map((m) => `${m.label} ${changeOf(m)}`)
+                  .join(SEPARATOR)}`,
+                `measured in ${elapsed(elapsedMs)}`,
+              )
+            : closingLine(
+                paint,
+                `measured in ${elapsed(elapsedMs)}`,
+                `${2 * input.runs + 2} loads, A and B alternating`,
+              ),
+        );
+      }
       return lines.join("\n");
     },
   };

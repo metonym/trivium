@@ -20,8 +20,8 @@ loaded five times on a phone profile.
 While a run is in flight, one line says where it is:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/progress-dark.png">
-  <img alt="trivium's progress line: a bar at load 4 of 5, LCP so far 2.02 s, 19 s in" src="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/progress-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/measuring-dark.svg">
+  <img alt="A recording of trivium load on TodoMVC, played at 2.5 times its speed: a progress line counts load 1 to 5 of 5 with the LCP so far, then gives way to the result, LCP 1.92 s, CLS 0.030 and TBT 63 ms, all good, ending Vitals pass, measured in 26.0 s" src="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/measuring-light.svg">
 </picture>
 
 The same app's seven interactions, scripted in a config
@@ -60,7 +60,7 @@ export default defineConfig({
 
 Then `bunx trivium interactions`.
 It exits 0 once it has measured, 1 when `cache` finds a failing header,
-and 2 when it's called wrong or can't measure.
+2 when it's called wrong or can't measure, and 130 when Ctrl-C stops it.
 
 ## For agents
 

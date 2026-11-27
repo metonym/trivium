@@ -1,7 +1,14 @@
 // The text shared by every command's human and agent output, beyond
 // terminal.ts: trivium's units and ratings.
 
-import { MISSING, type Paint } from "./terminal.ts";
+import { EXIT_INTERRUPTED } from "./live.ts";
+import {
+  failLine,
+  MISSING,
+  type Paint,
+  plural,
+  SEPARATOR,
+} from "./terminal.ts";
 
 export type Format = "human" | "agent" | "json";
 
@@ -12,7 +19,9 @@ export const SCHEMA_VERSION = 1;
 // A command returns all three forms, so main.ts picks one without the
 // command knowing which.
 export interface Outcome {
-  exitCode: 0 | 1;
+  // 130 when Ctrl-C or SIGTERM stopped the run, and it reports the
+  // runs that finished.
+  exitCode: 0 | 1 | typeof EXIT_INTERRUPTED;
   json: {
     schemaVersion: number;
     ok: boolean;
@@ -81,4 +90,52 @@ export function elapsed(valueMs: number): string {
   if (valueMs < 60_000) return ms(valueMs);
   const minutes = Math.floor(valueMs / 60_000);
   return `${minutes} m ${Math.round((valueMs % 60_000) / 1000)} s`;
+}
+
+// A stopped run's closing line says how far it got, so a partial result
+// never reads as a whole one.
+export const stoppedLine = (
+  paint: Paint,
+  done: number,
+  of: number,
+  noun: string,
+  elapsedMs: number,
+): string =>
+  failLine(
+    paint,
+    "Stopped",
+    `${done} of ${plural(of, noun)} measured${SEPARATOR}${elapsed(elapsedMs)}`,
+  );
+
+// Added to a stopped run's JSON, so a program can tell a partial
+// result from a whole one: its `runs` counts those that finished.
+export const stoppedFields = (
+  of: number,
+): { ok: false; stopped: true; runsRequested: number } => ({
+  ok: false,
+  stopped: true,
+  runsRequested: of,
+});
+
+// A run stopped before it measured enough to report (no load yet, or,
+// for compare, none of one side) still ends on a line, so a person sees
+// how far it got rather than nothing.
+export function nothingMeasured(
+  command: string,
+  of: number,
+  noun: string,
+  elapsedMs: number,
+  done = 0,
+): Outcome {
+  return {
+    exitCode: EXIT_INTERRUPTED,
+    json: {
+      schemaVersion: SCHEMA_VERSION,
+      command,
+      ...stoppedFields(of),
+      runs: 0,
+      elapsedMs,
+    },
+    text: (_, paint) => stoppedLine(paint, done, of, noun, elapsedMs),
+  };
 }

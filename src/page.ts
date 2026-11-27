@@ -249,10 +249,56 @@ function openWebKit(options: PageOptions): Page {
 }
 
 // Never a reused view, since one keeps fonts and compiled code.
-export function openPage(options: PageOptions): Promise<Page> {
+function openPage(options: PageOptions): Promise<Page> {
   return options.browser === "chrome"
     ? openChrome(options)
     : Promise.try(() => openWebKit(options));
+}
+
+// Thrown into a run that Ctrl-C or SIGTERM stopped, so the loop that ran
+// it ends with what finished.
+class Stopped extends Error {
+  constructor() {
+    super("stopped");
+    this.name = "Stopped";
+  }
+}
+
+// A load takes seconds, so a stop closes its page at once rather than
+// waiting for it: the run rejects with Stopped, and whatever the closed
+// page throws after that is dropped. A page still opening when the stop
+// came is closed as soon as it opens.
+export function withPage<T>(
+  options: PageOptions,
+  use: (page: Page) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted === true) return Promise.reject(new Stopped());
+  const opened = openPage(options);
+  let closed = false;
+  const close = (page: Page) => {
+    if (closed) return;
+    closed = true;
+    page.close();
+  };
+  const work = opened.then(async (page) => {
+    try {
+      return await use(page);
+    } finally {
+      close(page);
+    }
+  });
+  if (signal === undefined) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => {
+      reject(new Stopped());
+      opened.then(close, () => {});
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    work
+      .finally(() => signal.removeEventListener("abort", stop))
+      .then(resolve, reject);
+  });
 }
 
 // A person doesn't wait for the network between steps, so only a short
@@ -260,4 +306,22 @@ export function openPage(options: PageOptions): Promise<Page> {
 export async function afterInteraction(page: Page): Promise<void> {
   await nextFrame(page.view);
   await page.settle({ quietMs: 150 });
+}
+
+// A stop ends the loop with the runs that finished, so a partial result
+// can still be reported; any other failure is the run's.
+export async function eachUntilStopped<T>(
+  count: number,
+  measure: (index: number, done: readonly T[]) => Promise<T>,
+): Promise<{ runs: T[]; stopped: boolean }> {
+  const runs: T[] = [];
+  for (let i = 0; i < count; i++) {
+    try {
+      runs.push(await measure(i, runs));
+    } catch (error) {
+      if (error instanceof Stopped) return { runs, stopped: true };
+      throw error;
+    }
+  }
+  return { runs, stopped: false };
 }

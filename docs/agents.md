@@ -23,6 +23,7 @@ Neither it nor JSON is ever colored, `--color` included.
 | 0 | measured; for `cache`, nothing failed |
 | 1 | `cache` found a failing header |
 | 2 | called wrong, a bad config, or the browser couldn't measure |
+| 130 | stopped by Ctrl-C (143 by `SIGTERM`); it printed the runs that finished |
 
 ## JSON
 
@@ -44,6 +45,12 @@ a value the browser can't measure is `null` with a `reason`, never 0.
 
 `compare`'s `withinNoise: false` is a change worth reading;
 `true` is noise, however large `delta` looks.
+
+A `load`, `compare` or `interactions` run stopped by Ctrl-C
+or `SIGTERM` prints what finished, with `ok: false`,
+`stopped: true` and `runsRequested`: `runs` is how many finished,
+and every median is of those.
+One stopped before a run finished has no metrics: `runs` is 0.
 
 ## Errors
 
