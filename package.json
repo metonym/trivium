@@ -1,0 +1,39 @@
+{
+  "name": "trivium",
+  "version": "0.1.0",
+  "description": "Measure a page's load, interactions and UX in a real browser, from Bun.",
+  "license": "MIT",
+  "author": "Eric Liu (https://github.com/metonym)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/metonym/trivium.git"
+  },
+  "homepage": "https://github.com/metonym/trivium",
+  "bugs": "https://github.com/metonym/trivium/issues",
+  "keywords": [
+    "performance",
+    "web-vitals",
+    "lcp",
+    "cls",
+    "inp",
+    "bundle-size",
+    "cache-control",
+    "webview",
+    "bun",
+    "zero-dependency"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "trivium": "src/cli.ts"
+  },
+  "engines": {
+    "bun": ">=1.4.6"
+  }
+}

@@ -1,0 +1,300 @@
+import { nowMs } from "./env.ts";
+import {
+  aligned,
+  branch,
+  byteSize,
+  closingLine,
+  elapsed,
+  MISSING,
+  ms,
+  NOTE_INDENT,
+  type Outcome,
+  type Paint,
+  paintRating,
+  plural,
+  ratingLabel,
+  SCHEMA_VERSION,
+  SEPARATOR,
+  withGutter,
+  withNotes,
+} from "./format.ts";
+import type { ResolvedConfig } from "./load-config.ts";
+import type { Browser, Throttle } from "./page.ts";
+import type { Progress } from "./progress.ts";
+import { median, medianAbsoluteDeviation } from "./stats.ts";
+import {
+  type LoadRun,
+  measureLoad,
+  type Metric,
+  metricsFor,
+  type Rating,
+  ratingOf,
+  type Requests,
+  unavailableReason,
+} from "./vitals.ts";
+
+interface LoadInput {
+  url: string;
+  config: ResolvedConfig;
+  browser: Browser;
+  throttle: Throttle;
+  runs: number;
+  repeat: boolean;
+  progress: Progress;
+}
+
+interface MetricSummary {
+  key: string;
+  label: string;
+  unit: Metric["unit"];
+  median: number | null;
+  noise: number | null;
+  samples: number;
+  rating?: Rating;
+  // Why there's no value: the browser can't measure it, or the page
+  // never reported it.
+  reason?: string;
+}
+
+export function summarizeMetric(
+  metric: Metric,
+  values: readonly number[],
+  browser: Browser,
+): MetricSummary {
+  const reason =
+    unavailableReason(browser, metric.key) ??
+    (values.length === 0 ? "the page reported none" : undefined);
+  const rating = values.length
+    ? ratingOf(metric.key, median(values))
+    : undefined;
+  return {
+    key: metric.key,
+    label: metric.label,
+    unit: metric.unit,
+    median: values.length ? median(values) : null,
+    noise: values.length ? medianAbsoluteDeviation(values) : null,
+    samples: values.length,
+    ...(rating !== undefined && { rating }),
+    ...(reason !== undefined && { reason }),
+  };
+}
+
+// LCP, CLS and TBT lead the output, since the verdict comes before the
+// detail (cli.md); TBT stands in for INP, which a load can't measure.
+function verdictOf(
+  metrics: readonly MetricSummary[],
+  paint: Paint,
+  human: boolean,
+): string {
+  return ["lcp", "cls", "tbt"]
+    .flatMap((key) => metrics.filter((m) => m.key === key))
+    .map((m) =>
+      m.median === null
+        ? `${m.label} ${paint.dim(MISSING)}`
+        : `${m.label} ${valueOf(m.unit, m.median)} ${paintRating(paint, m.rating)(human ? ratingLabel(m.rating) : (m.rating ?? ""))}`.trimEnd(),
+    )
+    .join(SEPARATOR);
+}
+
+// Where, in what and how many go on their own line, so the verdict
+// above it stays within 80 columns.
+export function contextLine(parts: readonly string[]): string {
+  return parts.filter(Boolean).join(SEPARATOR);
+}
+
+// The bytes by type, without the empty ones: a favicon's 404 is noise.
+function transferredDetail(bytesByType: Record<string, number>): string {
+  return (
+    Object.entries(bytesByType)
+      .filter(([, bytes]) => bytes > 0)
+      .map(([type, bytes]) => `${type} ${byteSize(bytes)}`)
+      .join(", ") || "nothing"
+  );
+}
+
+export const valueOf = (unit: Metric["unit"], value: number): string =>
+  unit === "score" ? value.toFixed(3) : ms(value);
+
+export const requestsLine = (r: Requests): string =>
+  `${r.network} downloaded, ${r.revalidated} revalidated (304), ${r.cache} from cache`;
+
+export const medianRequests = (runs: readonly LoadRun[]): Requests => ({
+  network: median(runs.map((r) => r.requests.network)),
+  revalidated: median(runs.map((r) => r.requests.revalidated)),
+  cache: median(runs.map((r) => r.requests.cache)),
+});
+
+function medianBytesByType(runs: readonly LoadRun[]): Record<string, number> {
+  const types = [
+    ...new Set(runs.flatMap((r) => Object.keys(r.bytesByType))),
+  ].sort();
+  return Object.fromEntries(
+    types.map((type) => [
+      type,
+      median(runs.map((r) => r.bytesByType[type] ?? 0)),
+    ]),
+  );
+}
+
+// LCP and CLS are the Core Web Vitals a load measures; TBT stands in
+// for INP, which needs interactions.
+function allVitalsGood(metrics: readonly MetricSummary[]): boolean {
+  return ["lcp", "cls", "tbt"].every((key) =>
+    metrics.some((m) => m.key === key && m.rating === "good"),
+  );
+}
+
+export const throttleLabel = (throttle: Throttle): string =>
+  throttle === "none" ? "no throttling" : `${throttle} throttling`;
+
+export async function runLoad(input: LoadInput): Promise<Outcome> {
+  const startMs = nowMs();
+  const runs: LoadRun[] = [];
+  for (let i = 0; i < input.runs; i++) {
+    const lcps = runs.flatMap((r) => r.vitals.lcp ?? []);
+    input.progress.step(
+      i === 0
+        ? `load 1 of ${input.runs}, starting the browser`
+        : `load ${i + 1} of ${input.runs}${lcps.length > 0 ? `${SEPARATOR}LCP so far ${ms(median(lcps))}` : ""}`,
+      i / input.runs,
+    );
+    runs.push(
+      await measureLoad(input.url, input.config, {
+        browser: input.browser,
+        throttle: input.throttle,
+        repeat: input.repeat,
+      }),
+    );
+  }
+  const metrics = metricsFor(input.config).map((metric) =>
+    summarizeMetric(
+      metric,
+      runs.flatMap((r) => r.vitals[metric.key] ?? []),
+      input.browser,
+    ),
+  );
+  const bytesByType = medianBytesByType(runs);
+  const transferredBytes = Object.values(bytesByType).reduce(
+    (a, b) => a + b,
+    0,
+  );
+  const requests = medianRequests(runs);
+  const visit = input.repeat ? "repeat visit" : "cold load";
+  const elapsedMs = nowMs() - startMs;
+  const headerOf = (paint: Paint, human: boolean) =>
+    [
+      verdictOf(metrics, paint, human),
+      paint.dim(
+        contextLine([
+          input.url,
+          input.browser,
+          throttleLabel(input.throttle),
+          `median of ${plural(input.runs, visit)}`,
+        ]),
+      ),
+    ].join("\n");
+  const transferred = transferredDetail(bytesByType);
+  return {
+    exitCode: 0,
+    json: {
+      schemaVersion: SCHEMA_VERSION,
+      ok: true,
+      command: "load",
+      url: input.url,
+      browser: input.browser,
+      throttle: input.throttle,
+      visit: input.repeat ? "repeat" : "cold",
+      runs: input.runs,
+      config: input.config.file ?? null,
+      metrics,
+      bytesByType,
+      transferredBytes,
+      requests,
+      elapsedMs,
+    },
+    text(format, paint) {
+      const header = headerOf(paint, format === "human");
+      if (format === "agent") {
+        return [
+          header,
+          ...metrics.map((m) =>
+            m.median === null
+              ? `${m.label} ${MISSING}: ${m.reason ?? ""}`
+              : `${m.label} ${valueOf(m.unit, m.median)}${m.samples < 2 ? "" : ` ±${valueOf(m.unit, m.noise ?? 0)}`}${m.rating ? ` ${m.rating}` : ""}`,
+          ),
+          `Transferred ${byteSize(transferredBytes)} (${transferred})`,
+          `Requests ${requestsLine(requests)}`,
+        ].join("\n");
+      }
+      // A reason goes under its row, so a long one can't push the table
+      // past 80 columns.
+      const notes = new Map<number, string[]>();
+      const marks = new Map<number, (text: string) => string>();
+      const rows = metrics.map((m, i) => {
+        if (m.rating !== undefined && m.rating !== "good") {
+          marks.set(i, paintRating(paint, m.rating));
+        }
+        if (m.median === null) {
+          notes.set(i, [`${NOTE_INDENT}${paint.dim(`└ ${m.reason ?? ""}`)}`]);
+          return [m.label, paint.dim(MISSING), "", ""];
+        }
+        return [
+          m.label,
+          valueOf(m.unit, m.median),
+          // Noise needs two runs.
+          m.samples < 2 ? "" : paint.dim(`±${valueOf(m.unit, m.noise ?? 0)}`),
+          paintRating(paint, m.rating)(ratingLabel(m.rating)),
+        ];
+      });
+      // One row per type, so each size lines up under the total.
+      const types = Object.entries(bytesByType).filter(([, size]) => size > 0);
+      rows.push(["Transferred", byteSize(transferredBytes), "", ""]);
+      for (const [i, [type, size]] of types.entries()) {
+        rows.push([
+          paint.dim(`${branch(i, types.length)}${type}`),
+          paint.dim(byteSize(size)),
+          "",
+          "",
+        ]);
+      }
+      const answered = [
+        ["downloaded", requests.network],
+        ["revalidated", requests.revalidated],
+        ["from cache", requests.cache],
+      ] as const;
+      rows.push([
+        "Requests",
+        String(requests.network + requests.revalidated + requests.cache),
+        "",
+        "",
+      ]);
+      for (const [i, [label, count]] of answered.entries()) {
+        rows.push([
+          paint.dim(`${branch(i, answered.length)}${label}`),
+          paint.dim(String(count)),
+          "",
+          "",
+        ]);
+      }
+      return [
+        header,
+        "",
+        ...withNotes(withGutter(aligned(rows, [1, 2]), marks), notes),
+        "",
+        // Success said in words, when every Core Web Vital was measured
+        // and each is good.
+        allVitalsGood(metrics)
+          ? closingLine(
+              paint,
+              "Vitals pass",
+              `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, input.repeat ? "repeat visit" : "load")}`,
+            )
+          : closingLine(
+              paint,
+              `measured in ${elapsed(elapsedMs)}`,
+              plural(input.runs, input.repeat ? "repeat visit" : "load"),
+            ),
+      ].join("\n");
+    },
+  };
+}
