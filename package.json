@@ -1,6 +1,6 @@
 {
   "name": "trivium",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Measure a page's load, interactions and UX in a real browser, from Bun.",
   "license": "MIT",
   "author": "Eric Liu (https://github.com/metonym)",
