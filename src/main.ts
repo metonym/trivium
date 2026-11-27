@@ -20,6 +20,7 @@ import type { Throttle } from "./page.ts";
 import {
   createPaint,
   createProgress,
+  fitTerminal,
   isDumb,
   type Paint,
   PLAIN,
@@ -197,7 +198,13 @@ export async function main(
     ? createPaint()
     : PLAIN;
   if (args.help) {
-    io.stdout(helpText(commandIn(argv), outPaint));
+    io.stdout(
+      fitTerminal(
+        helpText(commandIn(argv), outPaint),
+        io.isTerminal === true,
+        process.stdout.columns,
+      ),
+    );
     return 0;
   }
   if (args.version) {
