@@ -26,11 +26,11 @@ and how trivium measures it.
 | **Element** | When the config's `element` first matched its selector, such as the first search result. | A `MutationObserver` from before the page's scripts, stopping at the first match. It times when the element entered the DOM, not when it painted. Chrome only. |
 | **Load** | When the `load` event finished: every image, script and stylesheet the HTML named had arrived. | The navigation entry's `loadEventEnd`. |
 
-[Web Vitals](https://web.dev/articles/vitals) ·
-[LCP](https://web.dev/articles/lcp) ·
-[CLS](https://web.dev/articles/cls) ·
-[TBT](https://web.dev/articles/tbt) ·
-[TTFB](https://web.dev/articles/ttfb)
+- [Web Vitals](https://web.dev/articles/vitals)
+- [LCP](https://web.dev/articles/lcp)
+- [CLS](https://web.dev/articles/cls)
+- [TBT](https://web.dev/articles/tbt)
+- [TTFB](https://web.dev/articles/ttfb)
 
 ## Interactions
 
@@ -43,8 +43,8 @@ and how trivium measures it.
 | **Loader time** | How long a loading indicator stayed visible after a step. INP stops at the next frame, so a click that shows a spinner while a chunk loads can score well. | A `MutationObserver` on the config's `loaders`, counting the time any of them has a box on screen, within each step's window. |
 | **Layout shift, per step** | How far content moved during a step, and which element moved most. | Every `layout-shift` in the step's window, the ones after input too, which CLS leaves out. The element that moved most is the shift source with the largest box, averaged over runs. Chrome only. |
 
-[INP](https://web.dev/articles/inp) ·
-[Event Timing](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceEventTiming)
+- [INP](https://web.dev/articles/inp)
+- [Event Timing](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceEventTiming)
 
 ## A fair run
 
@@ -60,9 +60,8 @@ and how trivium measures it.
 | **Within the noise (`~`)** | A difference too small to be the change. | `compare` marks one inside twice the noise, or under 2% of A. A same-build comparison reads 9 ms faster without the rule. |
 | **Alternation** | Running A and B in turns, so drift in the machine or network hits both. | One unrecorded load of each side, then A B, B A, A B, …, so neither side always goes first. |
 
-[Lab and field data](https://web.dev/articles/lab-and-field-data-differences)
-·
-[Lighthouse throttling](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md)
+- [Lab and field data](https://web.dev/articles/lab-and-field-data-differences)
+- [Lighthouse throttling](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md)
 
 ## Bytes
 
