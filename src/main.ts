@@ -20,6 +20,7 @@ import type { Throttle } from "./page.ts";
 import {
   createPaint,
   createProgress,
+  isDumb,
   type Paint,
   PLAIN,
   type Progress,
@@ -218,6 +219,7 @@ export async function main(
   const progress =
     io.progressWrite !== undefined &&
     io.stderrIsTerminal === true &&
+    !isDumb(env) &&
     format === "human" &&
     agentVariable(env) === undefined
       ? createProgress(io.progressWrite, errorPaint, nowMs)
