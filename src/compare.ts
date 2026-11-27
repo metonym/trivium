@@ -4,23 +4,11 @@ import { resolve } from "node:path";
 import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
 import {
-  aligned,
-  branch,
   byteSize,
-  closingLine,
   elapsed,
-  headerRow,
-  MISSING,
-  NOTE_INDENT,
   type Outcome,
-  type Paint,
   paintChange,
-  plural,
   SCHEMA_VERSION,
-  SEPARATOR,
-  signed,
-  withGutter,
-  withNotes,
 } from "./format.ts";
 import type { ResolvedConfig } from "./load-config.ts";
 import {
@@ -32,9 +20,23 @@ import {
   valueOf,
 } from "./load.ts";
 import type { Browser, Throttle } from "./page.ts";
-import type { Progress } from "./progress.ts";
 import { type BuildServer, serveBuild } from "./serve.ts";
 import { alternatingOrder, isNoise, median } from "./stats.ts";
+import {
+  aligned,
+  branch,
+  closingLine,
+  headerRow,
+  MISSING,
+  NOTE_INDENT,
+  type Paint,
+  plural,
+  type Progress,
+  SEPARATOR,
+  signed,
+  withGutter,
+  withNotes,
+} from "./terminal.ts";
 import { type LoadRun, measureLoad, metricsFor } from "./vitals.ts";
 
 interface CompareInput {

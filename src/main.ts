@@ -7,12 +7,9 @@ import { runCompare } from "./compare.ts";
 import { nowMs, processEnv, workingDirectory } from "./env.ts";
 import { toTriviumError, TriviumError } from "./errors.ts";
 import {
-  createPaint,
   type Format,
   FORMATS,
   type Outcome,
-  type Paint,
-  PLAIN,
   SCHEMA_VERSION,
 } from "./format.ts";
 import { helpText } from "./help.ts";
@@ -20,7 +17,15 @@ import { runInteractions } from "./interactions.ts";
 import { loadConfig, type ResolvedConfig } from "./load-config.ts";
 import { runLoad } from "./load.ts";
 import type { Throttle } from "./page.ts";
-import { createProgress, type Progress, SILENT } from "./progress.ts";
+import {
+  createPaint,
+  createProgress,
+  type Paint,
+  PLAIN,
+  type Progress,
+  SILENT,
+  wantsColor,
+} from "./terminal.ts";
 
 interface Io {
   stdout(text: string): void;
@@ -115,21 +120,6 @@ async function run(
   }
 }
 
-// Color on a terminal unless NO_COLOR (no-color.org) or a coding agent
-// says otherwise; --color and --no-color win over both.
-function wantsColor(
-  forced: boolean | undefined,
-  terminal: boolean | undefined,
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
-  return (
-    forced ??
-    (terminal === true &&
-      (env.NO_COLOR ?? "") === "" &&
-      agentVariable(env) === undefined)
-  );
-}
-
 // The forced color from argv even when the rest doesn't parse, so a usage
 // error honors --no-color.
 const forcedIn = (argv: readonly string[]): boolean | undefined =>
@@ -182,7 +172,12 @@ export async function main(
   env: Readonly<Record<string, string | undefined>> = processEnv(),
   cwd: string = workingDirectory(),
 ): Promise<0 | 1 | 2> {
-  const errorPaint = wantsColor(forcedIn(argv), io.stderrIsTerminal, env)
+  const errorPaint = wantsColor(
+    forcedIn(argv),
+    io.stderrIsTerminal === true,
+    env,
+    agentVariable(env) !== undefined,
+  )
     ? createPaint()
     : PLAIN;
   let args: Args;
@@ -192,7 +187,12 @@ export async function main(
     printError(toTriviumError(error), formatIn(argv), io, errorPaint);
     return 2;
   }
-  const outPaint = wantsColor(args.color, io.isTerminal, env)
+  const outPaint = wantsColor(
+    args.color,
+    io.isTerminal === true,
+    env,
+    agentVariable(env) !== undefined,
+  )
     ? createPaint()
     : PLAIN;
   if (args.help) {

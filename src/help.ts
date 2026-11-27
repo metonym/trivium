@@ -1,6 +1,6 @@
 import { version } from "../package.json";
 import type { Command } from "./args.ts";
-import { type Paint, SEPARATOR } from "./format.ts";
+import { type Paint, SEPARATOR } from "./terminal.ts";
 
 // One status line, Usage, Commands, Options, Examples, then the agent
 // section (cli.md, Help text), within 80 columns. Section heads are bold

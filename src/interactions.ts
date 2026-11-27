@@ -1,22 +1,12 @@
 import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
 import {
-  aligned,
-  closingLine,
   elapsed,
-  headerRow,
   ms,
-  NOTE_INDENT,
   type Outcome,
-  type Paint,
   paintRating,
-  plural,
   ratingLabel,
   SCHEMA_VERSION,
-  SEPARATOR,
-  truncateWords,
-  withGutter,
-  withNotes,
 } from "./format.ts";
 import type { ResolvedConfig } from "./load-config.ts";
 import { contextLine, throttleLabel } from "./load.ts";
@@ -27,8 +17,20 @@ import {
   type Throttle,
   waitFor,
 } from "./page.ts";
-import type { Progress } from "./progress.ts";
 import { median, medianAbsoluteDeviation } from "./stats.ts";
+import {
+  aligned,
+  closingLine,
+  headerRow,
+  NOTE_INDENT,
+  type Paint,
+  plural,
+  type Progress,
+  SEPARATOR,
+  truncateWords,
+  withGutter,
+  withNotes,
+} from "./terminal.ts";
 import { ratingOf, readyExpression, readyName } from "./vitals.ts";
 
 // Event Timing reports no event under 16 ms, so 0 means "too quick to

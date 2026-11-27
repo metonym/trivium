@@ -6,21 +6,23 @@ import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
 import {
   byteSize,
-  closingLine,
   elapsed,
+  type Outcome,
+  paintChange,
+  SCHEMA_VERSION,
+} from "./format.ts";
+import type { ResolvedConfig } from "./load-config.ts";
+import {
+  closingLine,
   fitted,
   headerRow,
-  type Outcome,
   type Paint,
-  paintChange,
   plural,
   RULE,
-  SCHEMA_VERSION,
   SEPARATOR,
   signed,
   truncatePath,
-} from "./format.ts";
-import type { ResolvedConfig } from "./load-config.ts";
+} from "./terminal.ts";
 
 interface BundleInput {
   dir: string;

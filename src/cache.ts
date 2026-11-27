@@ -1,21 +1,19 @@
 import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
+import { elapsed, type Outcome, SCHEMA_VERSION } from "./format.ts";
+import type { ResolvedConfig } from "./load-config.ts";
+import { IMMUTABLE } from "./serve.ts";
 import {
   closingLine,
-  elapsed,
   fitted,
   headerRow,
   NOTE_INDENT,
-  type Outcome,
   type Paint,
   plural,
-  SCHEMA_VERSION,
   SEPARATOR,
   truncatePath,
   withNotes,
-} from "./format.ts";
-import type { ResolvedConfig } from "./load-config.ts";
-import { IMMUTABLE } from "./serve.ts";
+} from "./terminal.ts";
 
 interface CacheInput {
   url: string;

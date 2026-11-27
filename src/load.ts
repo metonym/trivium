@@ -1,27 +1,29 @@
 import { nowMs } from "./env.ts";
 import {
-  aligned,
-  branch,
   byteSize,
-  closingLine,
   elapsed,
-  MISSING,
   ms,
-  NOTE_INDENT,
   type Outcome,
-  type Paint,
   paintRating,
-  plural,
   ratingLabel,
   SCHEMA_VERSION,
-  SEPARATOR,
-  withGutter,
-  withNotes,
 } from "./format.ts";
 import type { ResolvedConfig } from "./load-config.ts";
 import type { Browser, Throttle } from "./page.ts";
-import type { Progress } from "./progress.ts";
 import { median, medianAbsoluteDeviation } from "./stats.ts";
+import {
+  aligned,
+  branch,
+  closingLine,
+  MISSING,
+  NOTE_INDENT,
+  type Paint,
+  plural,
+  type Progress,
+  SEPARATOR,
+  withGutter,
+  withNotes,
+} from "./terminal.ts";
 import {
   type LoadRun,
   measureLoad,
