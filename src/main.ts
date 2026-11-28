@@ -1,5 +1,5 @@
 import { version } from "../package.json";
-import { agentVariable, defaultFormat } from "./agent.ts";
+import { defaultFormat } from "./agent.ts";
 import { type Args, commandIn, formatIn, parseArgs } from "./args.ts";
 import { runBundle } from "./bundle.ts";
 import { runCache } from "./cache.ts";
@@ -30,6 +30,7 @@ import type { Throttle } from "./page.ts";
 import {
   createPaint,
   fitTerminal,
+  isAgent,
   type Paint,
   PLAIN,
   type Progress,
@@ -203,7 +204,7 @@ export async function main(
     forcedIn(argv),
     io.stderrIsTerminal === true,
     env,
-    agentVariable(env) !== undefined,
+    isAgent(env),
   )
     ? createPaint()
     : PLAIN;
@@ -218,7 +219,7 @@ export async function main(
     args.color,
     io.isTerminal === true,
     env,
-    agentVariable(env) !== undefined,
+    isAgent(env),
   )
     ? createPaint()
     : PLAIN;
@@ -251,11 +252,7 @@ export async function main(
   const progress =
     io.progressWrite !== undefined &&
     format === "human" &&
-    wantsRedraw(
-      io.stderrIsTerminal === true,
-      env,
-      agentVariable(env) !== undefined,
-    )
+    wantsRedraw(io.stderrIsTerminal === true, env, isAgent(env))
       ? statusProgress({
           write: io.progressWrite,
           redraw: true,
