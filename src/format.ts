@@ -12,8 +12,6 @@ import {
 
 export type Format = "human" | "agent" | "json";
 
-export const FORMATS: readonly Format[] = ["human", "agent", "json"];
-
 export const SCHEMA_VERSION = 1;
 
 // A command returns all three forms, so main.ts picks one without the

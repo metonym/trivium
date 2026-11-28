@@ -41,8 +41,6 @@ const THROTTLE: Record<Throttle, Preset | undefined> = {
 // them, rounding down.
 const toBytesPerSecond = (kbps: number) => Math.floor((kbps * 1024) / 8);
 
-export const THROTTLES: readonly Throttle[] = ["mobile", "desktop", "none"];
-
 interface PageOptions {
   browser: Browser;
   throttle: Throttle;

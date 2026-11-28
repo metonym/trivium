@@ -1,42 +1,20 @@
 import { version } from "../package.json";
-import { defaultFormat } from "./agent.ts";
-import { type Args, commandIn, formatIn, parseArgs } from "./args.ts";
-import { runBundle } from "./bundle.ts";
-import { runCache } from "./cache.ts";
-import { runCompare } from "./compare.ts";
+import { type Args, commandIn, formatIn, FORMATS, parseArgs } from "./args.ts";
 import { nowMs, processEnv, workingDirectory } from "./env.ts";
 import { toTriviumError, TriviumError } from "./errors.ts";
-import {
-  type Format,
-  FORMATS,
-  type Outcome,
-  SCHEMA_VERSION,
-} from "./format.ts";
-import { helpText } from "./help.ts";
-import { runInteractions } from "./interactions.ts";
-import {
-  ASCII_GLYPHS,
-  createStatusLine,
-  handleInterrupt,
-  type LiveOptions,
-  type SignalTarget,
-  UNICODE_GLYPHS,
-  wantsAscii,
-  wantsRedraw,
+import type { Format, Outcome } from "./format.ts";
+import type {
+  createStatusLine as createLine,
+  LiveOptions,
+  SignalTarget,
 } from "./live.ts";
-import { loadConfig, type ResolvedConfig } from "./load-config.ts";
-import { runLoad } from "./load.ts";
+import type { ResolvedConfig } from "./load-config.ts";
 import type { Throttle } from "./page.ts";
-import {
-  createPaint,
-  fitTerminal,
-  isAgent,
-  type Paint,
-  PLAIN,
-  type Progress,
-  SILENT,
-  wantsColor,
-} from "./terminal.ts";
+import type { Paint, Progress } from "./terminal.ts";
+
+// Only the parser loads before the arguments are read: the version needs
+// nothing else, the help and a usage error the terminal module, and each
+// command its own modules, imported when it runs.
 
 interface Io {
   stdout(text: string): void;
@@ -82,6 +60,7 @@ async function run(
   signal?: AbortSignal,
 ): Promise<Outcome> {
   const stoppable = signal === undefined ? {} : { signal };
+  const { loadConfig } = await import("./load-config.ts");
   const config = await loadConfig(args.config, cwd);
   const browser = args.browser;
   const throttle = throttleOf(args);
@@ -92,7 +71,8 @@ async function run(
     );
   }
   switch (args.command) {
-    case "load":
+    case "load": {
+      const { runLoad } = await import("./load.ts");
       return runLoad({
         url: urlOf(args, config),
         config,
@@ -103,7 +83,9 @@ async function run(
         progress,
         ...stoppable,
       });
-    case "compare":
+    }
+    case "compare": {
+      const { runCompare } = await import("./compare.ts");
       return runCompare({
         targets: [args.positionals[0] ?? "", args.positionals[1] ?? ""],
         cwd,
@@ -116,7 +98,9 @@ async function run(
         progress,
         ...stoppable,
       });
-    case "interactions":
+    }
+    case "interactions": {
+      const { runInteractions } = await import("./interactions.ts");
       return runInteractions({
         url: urlOf(args, config),
         config,
@@ -127,7 +111,9 @@ async function run(
         progress,
         ...stoppable,
       });
-    case "bundle":
+    }
+    case "bundle": {
+      const { runBundle } = await import("./bundle.ts");
       return runBundle({
         dir: args.positionals[0] ?? "dist",
         base: args.base,
@@ -135,8 +121,11 @@ async function run(
         cwd,
         config,
       });
-    case "cache":
+    }
+    case "cache": {
+      const { runCache } = await import("./cache.ts");
       return runCache({ url: urlOf(args, config), config });
+    }
     case undefined:
       throw new TriviumError(
         "TV_USAGE",
@@ -163,13 +152,14 @@ const paintError = (message: string, paint: Paint) =>
     .replace(ERROR_PREFIX, (prefix) => paint.bad(prefix))
     .replace(ERROR_POINTER, (pointer) => paint.dim(pointer));
 
-function printError(
+async function printError(
   error: TriviumError,
   format: Format | undefined,
   io: Io,
   paint: Paint,
-): void {
+): Promise<void> {
   if (format === "json") {
+    const { SCHEMA_VERSION } = await import("./format.ts");
     io.stdout(
       JSON.stringify({
         schemaVersion: SCHEMA_VERSION,
@@ -200,6 +190,20 @@ export async function main(
   env: Readonly<Record<string, string | undefined>> = processEnv(),
   cwd: string = workingDirectory(),
 ): Promise<0 | 1 | 2 | 130> {
+  let args: Args | undefined;
+  let parseError: unknown;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    parseError = error;
+  }
+  // The help wins when both are asked for.
+  if (args?.version === true && !args.help) {
+    io.stdout(version);
+    return 0;
+  }
+  const { createPaint, fitTerminal, isAgent, PLAIN, SILENT, wantsColor } =
+    await import("./terminal.ts");
   const errorPaint = wantsColor(
     forcedIn(argv),
     io.stderrIsTerminal === true,
@@ -208,11 +212,13 @@ export async function main(
   )
     ? createPaint()
     : PLAIN;
-  let args: Args;
-  try {
-    args = parseArgs(argv);
-  } catch (error) {
-    printError(toTriviumError(error), formatIn(argv), io, errorPaint);
+  if (args === undefined) {
+    await printError(
+      toTriviumError(parseError),
+      formatIn(argv),
+      io,
+      errorPaint,
+    );
     return 2;
   }
   const outPaint = wantsColor(
@@ -224,6 +230,7 @@ export async function main(
     ? createPaint()
     : PLAIN;
   if (args.help) {
+    const { helpText } = await import("./help.ts");
     io.stdout(
       fitTerminal(
         helpText(commandIn(argv), outPaint),
@@ -233,10 +240,10 @@ export async function main(
     );
     return 0;
   }
-  if (args.version) {
-    io.stdout(version);
-    return 0;
-  }
+  const [{ defaultFormat }, live] = await Promise.all([
+    import("./agent.ts"),
+    import("./live.ts"),
+  ]);
   let format = args.format;
   if (format === undefined) {
     const chosen = defaultFormat(env, FORMATS);
@@ -252,12 +259,14 @@ export async function main(
   const progress =
     io.progressWrite !== undefined &&
     format === "human" &&
-    wantsRedraw(io.stderrIsTerminal === true, env, isAgent(env))
-      ? statusProgress({
+    live.wantsRedraw(io.stderrIsTerminal === true, env, isAgent(env))
+      ? statusProgress(live.createStatusLine, {
           write: io.progressWrite,
           redraw: true,
           paint: errorPaint,
-          glyphs: wantsAscii(env) ? ASCII_GLYPHS : UNICODE_GLYPHS,
+          glyphs: live.wantsAscii(env)
+            ? live.ASCII_GLYPHS
+            : live.UNICODE_GLYPHS,
           nowMs,
           ...(io.stderrColumns !== undefined && { columns: io.stderrColumns }),
         })
@@ -268,7 +277,7 @@ export async function main(
   const printed = Promise.withResolvers<void>();
   const interrupt =
     io.signals !== undefined && MEASURING.has(args.command ?? "")
-      ? handleInterrupt({
+      ? live.handleInterrupt({
           process: io.signals,
           write: io.progressWrite ?? (() => {}),
           terminal: io.stderrIsTerminal === true,
@@ -295,7 +304,7 @@ export async function main(
     );
     return outcome.exitCode;
   } catch (error) {
-    printError(toTriviumError(error), format, io, errorPaint);
+    await printError(toTriviumError(error), format, io, errorPaint);
     return 2;
   } finally {
     printed.resolve();
@@ -309,7 +318,10 @@ const BAR_WIDTH = 20;
 // line here keeps: it appears after 300 ms, redraws at most 10 times a
 // second in one frame, fits the terminal's width, and hides the cursor
 // while it shows. The bar in it is trivium's (style/README.md).
-function statusProgress(options: LiveOptions): Progress {
+function statusProgress(
+  createStatusLine: typeof createLine,
+  options: LiveOptions,
+): Progress {
   const { paint } = options;
   const status = createStatusLine("", options);
   return {

@@ -1,7 +1,12 @@
 import { TriviumError } from "./errors.ts";
-import { type Format, FORMATS } from "./format.ts";
-import { type Browser, type Throttle, THROTTLES } from "./page.ts";
+import type { Format } from "./format.ts";
+import type { Browser, Throttle } from "./page.ts";
 import { didYouMean } from "./suggest.ts";
+
+// The values a flag takes live here, with the parser, so a start that only
+// parses, as --help and --version, loads no output or browser code.
+export const FORMATS: readonly Format[] = ["human", "agent", "json"];
+const THROTTLES: readonly Throttle[] = ["mobile", "desktop", "none"];
 
 const COMMANDS = [
   "load",
