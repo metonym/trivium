@@ -21,7 +21,7 @@ While a run is in flight, one line says where it is:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/measuring-dark.svg">
-  <img alt="A recording of trivium load on TodoMVC, played at 2.5 times its speed: a progress line counts load 1 to 5 of 5 with the LCP so far, then gives way to the result, LCP 1.92 s, CLS 0.030 and TBT 63 ms, all good, ending Vitals pass, measured in 26.0 s" src="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/measuring-light.svg">
+  <img alt="A recording of trivium load on TodoMVC, played at 2.5 times its speed: a progress line counts load 1 to 5 of 5 with the LCP so far, then gives way to the result, LCP 1.91 s, CLS 0.030 and TBT 79 ms, all good, ending Vitals pass, measured in 24.8 s" src="https://raw.githubusercontent.com/metonym/trivium/master/.github/assets/measuring-light.svg">
 </picture>
 
 The same app's seven interactions, scripted in a config
