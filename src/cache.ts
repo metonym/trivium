@@ -1,3 +1,4 @@
+import { mapLimit } from "./bounded.ts";
 import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
 import { elapsed, type Outcome, SCHEMA_VERSION } from "./format.ts";
@@ -14,6 +15,10 @@ import {
   truncatePath,
   withNotes,
 } from "./terminal.ts";
+
+// Requests to the site at once, so a crawl stays near what a browser
+// opens to one host, and still fetches a page's files in a few trips.
+const FETCHES_IN_FLIGHT = 32;
 
 interface CacheInput {
   url: string;
@@ -165,8 +170,8 @@ export async function runCache(input: CacheInput): Promise<Outcome> {
     // Fetched together, since each answer may queue more and a crawl
     // one by one would take a round trip per file.
     const batch = queue.splice(0).sort();
-    for (const { row, body } of await Promise.all(
-      batch.map((p) => check(p, false)),
+    for (const { row, body } of await mapLimit(batch, FETCHES_IN_FLIGHT, (p) =>
+      check(p, false),
     )) {
       files.push(row);
       enqueue(body, row.path);
