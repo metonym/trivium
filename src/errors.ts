@@ -1,17 +1,29 @@
-// The codes `--json` prints as `error.code`, each with its cause in
-// docs/agents.md, since agents branch on them; a code is never reused
-// for another meaning.
-type TriviumErrorCode =
+/**
+ * Which failure it is, stable across releases: a code is never reused for
+ * another meaning, and `--json` prints it as `error.code`.
+ */
+export type TriviumErrorCode =
+  /** An option, command or value trivium doesn't take, or one missing. */
   | "TV_USAGE"
+  /** The config didn't load, has a bad key or value, or a step failed. */
   | "TV_CONFIG"
+  /** The browser didn't start, or can't do what was asked of it. */
   | "TV_UNSUPPORTED"
+  /** The page never became ready. */
   | "TV_TIMEOUT"
+  /** A build directory without `index.html`, or a URL that didn't answer. */
   | "TV_INPUT"
+  /** A failure trivium didn't anticipate: a bug. */
   | "TV_INTERNAL";
 
-// One kind per code, so a caller branches on what to do without
-// knowing every code.
-type TriviumErrorKind = "usage" | "config" | "browser" | "input" | "other";
+/**
+ * What a caller does about an error, one kind per code: `usage`, fix the
+ * command; `config`, fix the config; `browser`, start or pick another
+ * browser, or check the page; `input`, pass another build or URL;
+ * `other`, report it.
+ */
+export type TriviumErrorKind =
+  "usage" | "config" | "browser" | "input" | "other";
 
 const KIND_BY_CODE = {
   TV_USAGE: "usage",
@@ -22,8 +34,10 @@ const KIND_BY_CODE = {
   TV_INTERNAL: "other",
 } as const satisfies Record<TriviumErrorCode, TriviumErrorKind>;
 
-// The one error class, so main.ts can tell an error raised on purpose
-// from a bug, which it reports as TV_INTERNAL.
+/**
+ * An error trivium names: its `code` says which failure, its `kind` what
+ * to do. main.ts reports any other error as `TV_INTERNAL`.
+ */
 export class TriviumError extends Error {
   readonly code: TriviumErrorCode;
   readonly kind: TriviumErrorKind;
