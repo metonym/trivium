@@ -1,5 +1,6 @@
 import { nowMs } from "./env.ts";
 import { TriviumError } from "./errors.ts";
+import { reapViewProfiles } from "./reaper.ts";
 
 /** A browser trivium drives through `Bun.WebView`. */
 export type Browser = "chrome" | "webkit";
@@ -151,6 +152,9 @@ async function openChrome(options: PageOptions): Promise<Page> {
   } catch (error) {
     throw openFailed("chrome", error);
   }
+  // Bun starts Chrome at the first navigation, on a profile it
+  // never removes.
+  reapViewProfiles();
   const pending = new Set<string>();
   let changedMs = nowMs();
   const track = (requestId: string, inFlight: boolean) => {
