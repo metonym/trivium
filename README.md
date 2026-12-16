@@ -59,7 +59,8 @@ export default defineConfig({
 ```
 
 Then `bunx trivium interactions`.
-It exits 0 once it has measured, 1 when `cache` finds a failing header,
+It exits 0 once it has measured, 1 when `cache` finds a failing header
+or `load --budget lcp=2.5s,js=60kB` goes over a limit,
 2 when it's called wrong or can't measure, and 130 when Ctrl-C stops it.
 
 ## For agents

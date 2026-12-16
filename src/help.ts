@@ -78,12 +78,14 @@ ${p.bold("Usage")}
 
 ${p.bold("Options")}
 ${flag(p, "--repeat", "a second visit, with a warm cache")}
+${flag(p, "--budget <limits>", "exit 1 over a limit, as lcp=2.5s,js=60kB")}
 ${BROWSER_FLAGS(p, "5")}
 ${COMMON(p)}
 
 ${p.bold("Examples")}
 ${example(p, "a deployed page on a phone profile", "trivium load https://example.com")}
-${example(p, "a returning visitor on desktop", "trivium load --repeat --throttle desktop")}`,
+${example(p, "a returning visitor on desktop", "trivium load --repeat --throttle desktop")}
+${example(p, "a CI job holding the page to a budget", "trivium load --budget lcp=2.5s,tbt=200ms,js=60kB")}`,
 
   compare: (
     p,

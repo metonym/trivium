@@ -1,4 +1,4 @@
-export type { Config, Step } from "./config.ts";
+export type { BudgetKey, Config, Step } from "./config.ts";
 export { defineConfig } from "./config.ts";
 export {
   TriviumError,

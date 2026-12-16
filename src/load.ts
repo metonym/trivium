@@ -1,3 +1,9 @@
+import {
+  type BudgetCheck,
+  type BudgetLimits,
+  checkBudget,
+  failsBudget,
+} from "./budget.ts";
 import { nowMs } from "./env.ts";
 import {
   byteSize,
@@ -19,6 +25,8 @@ import {
   aligned,
   branch,
   closingLine,
+  failLine,
+  headerRow,
   MISSING,
   NOTE_INDENT,
   type Paint,
@@ -46,6 +54,8 @@ interface LoadInput {
   throttle: Throttle;
   runs: number;
   repeat: boolean;
+  // Limits the medians are held to; empty when none is set.
+  budget: BudgetLimits;
   progress: Progress;
   // Aborted by Ctrl-C: the load in flight stops, and the result is of
   // the loads that finished.
@@ -153,6 +163,62 @@ function allVitalsGood(metrics: readonly MetricSummary[]): boolean {
   );
 }
 
+const limitOf = (check: BudgetCheck, value: number): string =>
+  check.unit === "bytes" ? byteSize(value) : valueOf(check.unit, value);
+
+const VERDICT_WORDS = {
+  within: "within",
+  near: "within noise of",
+  over: "over",
+  unmeasured: "not measured for",
+} as const;
+
+// One line per limit: the median, the verdict and the limit, so a CI log
+// says which limit failed and by how much.
+function budgetAgentLine(check: BudgetCheck): string {
+  const value =
+    check.value === null
+      ? MISSING
+      : `${limitOf(check, check.value)}${check.noise ? ` ±${limitOf(check, check.noise)}` : ""}`;
+  const why = check.reason === undefined ? "" : `: ${check.reason}`;
+  return `Budget ${check.label} ${value} ${VERDICT_WORDS[check.verdict]} ${limitOf(check, check.limit)}${why}`;
+}
+
+// A reason goes under its row, as in the metrics table, so a long one
+// can't push the table past 80 columns.
+function budgetLines(budget: readonly BudgetCheck[], paint: Paint): string[] {
+  if (budget.length === 0) return [];
+  const marks = new Map<number, (text: string) => string>();
+  const notes = new Map<number, string[]>();
+  const rows = budget.map((check, i) => {
+    const verdictPaint = failsBudget(check)
+      ? paint.bad
+      : check.verdict === "near"
+        ? paint.warn
+        : paint.good;
+    if (failsBudget(check)) marks.set(i + 1, paint.bad);
+    if (check.reason !== undefined) {
+      notes.set(i + 1, [`${NOTE_INDENT}${paint.dim(`└ ${check.reason}`)}`]);
+    }
+    return [
+      check.label,
+      check.value === null ? paint.dim(MISSING) : limitOf(check, check.value),
+      verdictPaint(VERDICT_WORDS[check.verdict]),
+      limitOf(check, check.limit),
+    ];
+  });
+  return [
+    ...withNotes(
+      withGutter(
+        aligned([headerRow(paint, ["Budget", "", "", ""]), ...rows], [1, 3]),
+        marks,
+      ),
+      notes,
+    ),
+    "",
+  ];
+}
+
 export const throttleLabel = (throttle: Throttle): string =>
   throttle === "none" ? "no throttling" : `${throttle} throttling`;
 
@@ -193,6 +259,13 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
     0,
   );
   const requests = medianRequests(runs);
+  const budget = checkBudget(
+    input.budget,
+    metrics,
+    bytesByType,
+    transferredBytes,
+  );
+  const overBudget = budget.filter(failsBudget);
   const visit = input.repeat ? "repeat visit" : "cold load";
   const elapsedMs = nowMs() - startMs;
   const headerOf = (paint: Paint, human: boolean) =>
@@ -209,10 +282,10 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
     ].join("\n");
   const transferred = transferredDetail(bytesByType);
   return {
-    exitCode: stopped ? EXIT_INTERRUPTED : 0,
+    exitCode: stopped ? EXIT_INTERRUPTED : overBudget.length > 0 ? 1 : 0,
     json: {
       schemaVersion: SCHEMA_VERSION,
-      ok: true,
+      ok: overBudget.length === 0,
       command: "load",
       ...(stopped && stoppedFields(input.runs)),
       url: input.url,
@@ -225,6 +298,7 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
       bytesByType,
       transferredBytes,
       requests,
+      budget,
       elapsedMs,
     },
     text(format, paint) {
@@ -242,6 +316,7 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
           ),
           `Transferred ${byteSize(transferredBytes)} (${transferred})`,
           `Requests ${requestsLine(requests)}`,
+          ...budget.map(budgetAgentLine),
           ...stop,
         ].join("\n");
       }
@@ -300,23 +375,30 @@ export async function runLoad(input: LoadInput): Promise<Outcome> {
         "",
         ...withNotes(withGutter(aligned(rows, [1, 2]), marks), notes),
         "",
+        ...budgetLines(budget, paint),
         // Success said in words, when every Core Web Vital was measured
         // and each is good; a stopped run says only how far it got.
         ...stop,
         ...(stopped
           ? []
           : [
-              allVitalsGood(metrics)
-                ? closingLine(
+              overBudget.length > 0
+                ? failLine(
                     paint,
-                    "Vitals pass",
+                    `${overBudget.length} over budget`,
                     `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, visitNoun)}`,
                   )
-                : closingLine(
-                    paint,
-                    `measured in ${elapsed(elapsedMs)}`,
-                    plural(input.runs, visitNoun),
-                  ),
+                : allVitalsGood(metrics)
+                  ? closingLine(
+                      paint,
+                      "Vitals pass",
+                      `measured in ${elapsed(elapsedMs)}${SEPARATOR}${plural(input.runs, visitNoun)}`,
+                    )
+                  : closingLine(
+                      paint,
+                      `measured in ${elapsed(elapsedMs)}`,
+                      plural(input.runs, visitNoun),
+                    ),
             ]),
       ].join("\n");
     },

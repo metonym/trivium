@@ -38,7 +38,32 @@ export interface Config {
    * is visible.
    */
   loaders?: readonly string[];
+  /**
+   * Limits `load` holds its medians to, exiting 1 over any: a time
+   * (`"2.5s"`, `"200ms"`, or a number of milliseconds), a score for
+   * `cls`, or a size (`"60kB"`, or a number of bytes). `--budget` beats
+   * it key by key.
+   */
+  budget?: Partial<Record<BudgetKey, number | string>>;
 }
+
+/** What a budget can limit: a load metric, or the bytes of a type. */
+export type BudgetKey =
+  | "ttfb"
+  | "fcp"
+  | "lcp"
+  | "cls"
+  | "tbt"
+  | "longestTask"
+  | "ready"
+  | "element"
+  | "load"
+  | "html"
+  | "js"
+  | "css"
+  | "font"
+  | "image"
+  | "total";
 
 /**
  * Returns `config` as given, typed, for `export default`

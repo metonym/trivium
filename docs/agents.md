@@ -20,8 +20,8 @@ Neither it nor JSON is ever colored, `--color` included.
 
 | Code | Means |
 | :--- | :--- |
-| 0 | measured; for `cache`, nothing failed |
-| 1 | `cache` found a failing header |
+| 0 | measured; for `cache`, nothing failed; for `load`, every budget held |
+| 1 | `cache` found a failing header, or `load` went over a budget |
 | 2 | called wrong, a bad config, or the browser couldn't measure |
 | 130 | stopped by Ctrl-C (143 by `SIGTERM`); it printed the runs that finished |
 
@@ -37,7 +37,7 @@ a value the browser can't measure is `null` with a `reason`, never 0.
 
 | Command | Fields |
 | :--- | :--- |
-| `load` | `url`, `browser`, `throttle`, `visit` (`cold`, `repeat`), `runs`, `config`; `metrics[]`: `key`, `label`, `unit` (`ms`, `score`), `median`, `noise`, `samples`, `rating` (`good`, `needs-improvement`, `poor`, where a threshold is published), `reason`; `bytesByType`, `transferredBytes`; `requests`: `network`, `revalidated`, `cache` |
+| `load` | `url`, `browser`, `throttle`, `visit` (`cold`, `repeat`), `runs`, `config`; `metrics[]`: `key`, `label`, `unit` (`ms`, `score`), `median`, `noise`, `samples`, `rating` (`good`, `needs-improvement`, `poor`, where a threshold is published), `reason`; `bytesByType`, `transferredBytes`; `requests`: `network`, `revalidated`, `cache`; `budget[]`: `key`, `label`, `unit` (`ms`, `score`, `bytes`), `limit`, `value`, `noise`, `verdict` (`within`, `near`, `over`, `unmeasured`), `reason`; `ok` is false over a budget |
 | `compare` | `a` and `b`: `target`, `url`; `summary`: `compared`, `changed`; `metrics[]`: `key`, `a`, `b`, `delta`, `deltaPercent`, `noise`, `withinNoise`, `reason`; `transferredBytes` and `requests`, each by side |
 | `interactions` | `url`, `inpMs`, `inpNoiseMs`, `inpRating`, `loaderBeforeFirstMs`; `steps[]`: `label`, `latencyMs`, `latencyNoiseMs`, `loaderMs`, `shift`, `movedMost` (`element`, `shift`); `unavailable` names what the browser lacks. A `latencyMs` of 0 is an interaction under 16 ms, which Event Timing doesn't report |
 | `bundle` | `dir`, `base`; `summary`: `files`, `initialFiles`, `initialGzipBytes`, `lazyGzipBytes`; `assets[]`, every file, `--all` or not: `path`, `load` (`initial`, `lazy`), `rawBytes`, `gzipBytes`, `brotliBytes`, `baseGzipBytes`, `change` (`new`, `removed`, `changed`, `same`); `totals`, `baseTotals`, `inline[]` |

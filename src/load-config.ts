@@ -1,12 +1,21 @@
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
+import { type BudgetLimits, parseBudgetConfig } from "./budget.ts";
 import type { Step } from "./config.ts";
 import { TriviumError } from "./errors.ts";
 import { didYouMean } from "./suggest.ts";
 
 const NAMES = ["trivium.config.ts", "trivium.config.json"];
-const KEYS = ["url", "readyMark", "assets", "steps", "element", "loaders"];
+const KEYS = [
+  "url",
+  "readyMark",
+  "assets",
+  "steps",
+  "element",
+  "loaders",
+  "budget",
+];
 const ASSET_KEYS = ["path", "hash"];
 const ELEMENT_KEYS = ["label", "selector"];
 const STEP_KEYS = ["label", "run"];
@@ -25,6 +34,7 @@ export interface ResolvedConfig {
   steps: readonly Step[];
   element: { label: string; selector: string } | undefined;
   loaders: readonly string[];
+  budget: BudgetLimits;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -164,6 +174,8 @@ export function parseConfig(
     } else problems.push("loaders: expected a list of CSS selectors");
   }
 
+  const budget = parseBudgetConfig(config.budget, problems);
+
   if (problems.length > 0) {
     const name = file ?? "config";
     throw new TriviumError(
@@ -171,7 +183,7 @@ export function parseConfig(
       `trivium config: ${name}: ${problems.join(`; ${name}: `)}`,
     );
   }
-  return { file, url, readyMark, assets, steps, element, loaders };
+  return { file, url, readyMark, assets, steps, element, loaders, budget };
 }
 
 // The config `--config` names, else the one found from `cwd`, else none.

@@ -40,6 +40,17 @@ A B then B A, so neither side always goes first.
 A difference within twice the larger side's median absolute deviation,
 or under 2% of A, is marked `~`, as noise.
 
+## Budgets
+
+`load --budget`, or the config's `budget`, holds each median to a limit.
+A limit fails only when the whole band,
+the median ± its median absolute deviation, is over it;
+a limit inside the band passes as "within noise of",
+since another run could land on either side.
+Bytes have no noise, so a size over its limit fails.
+A budgeted metric the run didn't measure, such as TBT on WebKit,
+fails with the reason, so a budget never passes unchecked.
+
 ## Related
 
 - [glossary.md](glossary.md): each metric, and how it's measured

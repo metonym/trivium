@@ -73,7 +73,15 @@ async function run(
   switch (args.command) {
     case "load": {
       const { runLoad } = await import("./load.ts");
+      const { parseBudgetFlag } = await import("./budget.ts");
+      // The flag's limits beat the config's key by key, so a one-off run
+      // can tighten one limit without restating the rest.
+      const budget = new Map([
+        ...config.budget,
+        ...(args.budget === undefined ? [] : parseBudgetFlag(args.budget)),
+      ]);
       return runLoad({
+        budget,
         url: urlOf(args, config),
         config,
         browser,

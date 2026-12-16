@@ -43,6 +43,7 @@ const FLAGS = new Map<string, FlagSpec>([
   ["throttle", { type: "string", commands: BROWSER_COMMANDS }],
   ["browser", { type: "string", commands: BROWSER_COMMANDS }],
   ["repeat", { type: "boolean", commands: ["load", "compare"] }],
+  ["budget", { type: "string", commands: ["load"] }],
   ["immutable", { type: "boolean", commands: ["compare"] }],
   ["early", { type: "boolean", commands: ["interactions"] }],
   ["base", { type: "string", commands: ["bundle"] }],
@@ -75,6 +76,8 @@ export interface Args {
   early: boolean;
   base: string | undefined;
   all: boolean;
+  // The raw `--budget` value, read once the config has loaded.
+  budget: string | undefined;
 }
 
 const isOneOf = <T extends string>(
@@ -263,6 +266,7 @@ export function parseArgs(argv: readonly string[]): Args {
     early: booleans.get("early") === true,
     base: strings.get("base"),
     all: booleans.get("all") === true,
+    budget: strings.get("budget"),
   };
 }
 
@@ -282,6 +286,7 @@ const EMPTY: Args = {
   early: false,
   base: undefined,
   all: false,
+  budget: undefined,
 };
 
 // The format named in `argv` even when the rest doesn't parse, so a usage

@@ -36,6 +36,7 @@ and every problem in the file is reported at once.
 | `element` | `{ label, selector }` | none | `load`, `compare` (Chrome) |
 | `loaders` | CSS selectors | none | `interactions` |
 | `steps` | `{ label, run(view) }[]` | none | `interactions` |
+| `budget` | `{ [key]: limit }` | none | `load` |
 
 `readyMark` is the `performance.mark()` the page sets once it's
 interactive, such as right after `hydrate()`;
@@ -52,6 +53,7 @@ so Event Timing records it as a person's.
 | `--throttle` | `mobile`, `desktop`, `none` | `mobile` on Chrome, `none` on WebKit | `load`, `compare`, `interactions` |
 | `--runs` | a whole number | 5, 7 for `compare`, 3 for `interactions` | `load`, `compare`, `interactions` |
 | `--repeat` | | off | `load`, `compare` |
+| `--budget` | `key=limit,…` | none | `load` |
 | `--immutable` | | off | `compare` |
 | `--early` | | off | `interactions` |
 | `--base` | a build directory | none | `bundle` |
@@ -60,6 +62,16 @@ so Event Timing records it as a person's.
 | `--format` | `human`, `agent`, `json` | `human`, or `agent` for a coding agent | all |
 | `--json` | | off | all |
 | `--color`, `--no-color` | | on in a terminal, unless `NO_COLOR` is set; never in `agent` or `json` | all |
+
+A budget's keys are the metrics `load` reports
+(`ttfb`, `fcp`, `lcp`, `cls`, `tbt`, `longestTask`, `ready`, `element`,
+`load`) and the bytes it transfers
+(`html`, `js`, `css`, `font`, `image`, and `total`).
+A limit is a time (`2.5s`, `200ms`), a score for `cls` (`0.1`),
+or a size (`60kB`, `1.2MB`); in the config,
+a bare number is milliseconds, a score, or bytes.
+`--budget` beats the config's `budget` key by key,
+and `measuring.md` says when a limit fails.
 
 `mobile` is Lighthouse's mobile preset as its devtools throttling
 applies it: 562.5 ms of request latency, 1,474.56 kbit/s down,
