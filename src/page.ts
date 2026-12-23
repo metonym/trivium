@@ -310,6 +310,14 @@ export async function afterInteraction(page: Page): Promise<void> {
   await page.settle({ quietMs: 150 });
 }
 
+// Twice the 2 frames measured, because Chrome reports an event's timing
+// only once the frame it caused is on screen, after the page settles.
+const REPORT_FRAMES = 4;
+
+export async function eventTimingsReported(page: Page): Promise<void> {
+  for (let i = 0; i < REPORT_FRAMES; i++) await nextFrame(page.view);
+}
+
 // A stop ends the loop with the runs that finished, so a partial result
 // can still be reported; any other failure is the run's.
 export async function eachUntilStopped<T>(

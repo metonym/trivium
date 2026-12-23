@@ -27,7 +27,8 @@ a new Resource Timing entry stands in for a request.
 
 A step's input is native, so the browser times it as a person's.
 Event Timing entries arrive late, so each is matched to its step by
-when its input happened, once the last step has run.
+when its input happened, once the last step has run
+and a few more frames have painted.
 Latency is the longest entry sharing an interaction;
 INP, under 50 interactions, is the worst one.
 Layout shift counts every shift, the ones after input too,

@@ -18,6 +18,7 @@ import {
   afterInteraction,
   type Browser,
   eachUntilStopped,
+  eventTimingsReported,
   type Throttle,
   waitFor,
   withPage,
@@ -213,6 +214,7 @@ const runOnce = (input: InteractionsInput): Promise<Run> =>
         await afterInteraction(page);
       }
       await page.settle({ quietMs: 300 });
+      await eventTimingsReported(page);
       const r = await page.view.evaluate<Collected>(COLLECT);
       const entries = assignToSteps(r.entries, (e) => e.start, startsMs, r.now);
       const shifts = assignToSteps(r.shifts, ([t]) => t, startsMs, r.now);
