@@ -123,7 +123,7 @@ export function readyName(config: ResolvedConfig): string {
 export function readyExpression(config: ResolvedConfig): string {
   return config.readyMark === undefined
     ? `document.readyState === "complete"`
-    : `performance.getEntriesByName(${JSON.stringify(config.readyMark)}).length > 0 || document.readyState === "complete"`;
+    : `performance.getEntriesByName(${JSON.stringify(config.readyMark)}).length > 0`;
 }
 
 const readyTime = (config: ResolvedConfig) =>
