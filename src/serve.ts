@@ -19,13 +19,15 @@ export function serveBuild(
   root: string,
   options: { immutable: boolean; assetsPath: string },
 ): BuildServer {
+  // With its slash, so a sibling folder that starts with its name isn't in.
+  const inside = normalize(join(root, "/"));
   const server = Bun.serve({
     port: 0,
     async fetch(request) {
       let path = decodeURIComponent(new URL(request.url).pathname);
       if (path.endsWith("/")) path += "index.html";
       const resolved = normalize(join(root, path));
-      if (!resolved.startsWith(normalize(root))) {
+      if (!resolved.startsWith(inside)) {
         return new Response("Not found", { status: 404 });
       }
       const file = Bun.file(resolved);
