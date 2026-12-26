@@ -107,8 +107,15 @@ export function parseConfig(
       const hash = config.assets.hash;
       let pattern = DEFAULT_HASH;
       if (hash instanceof RegExp) pattern = hash;
-      else if (typeof hash === "string") pattern = new RegExp(hash);
-      else if (hash !== undefined) {
+      else if (typeof hash === "string") {
+        try {
+          pattern = new RegExp(hash);
+        } catch (error) {
+          problems.push(
+            `assets.hash: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      } else if (hash !== undefined) {
         problems.push(
           "assets.hash: expected a RegExp, or its source as a string",
         );
