@@ -85,6 +85,15 @@ const isOneOf = <T extends string>(
   value: string,
 ): value is T => options.some((option) => option === value);
 
+// The argument after a flag, unless it's a flag too, so `--budget --help`
+// is a missing value and still help.
+function valueAfter(argv: readonly string[], i: number): string | undefined {
+  const next = argv[i + 1];
+  if (next === undefined || next.startsWith("--") || SHORT.has(next))
+    return undefined;
+  return next;
+}
+
 // The command named in `argv`, if any, for an error raised before the rest
 // parses, so it can say which command it's about.
 export function commandIn(argv: readonly string[]): Command | undefined {
@@ -102,17 +111,10 @@ function usage(command: Command | undefined, message: string): TriviumError {
   );
 }
 
-function parseBoolean(
-  command: Command | undefined,
-  flag: string,
-  value: string,
-): boolean {
+function parseBoolean(value: string): boolean | undefined {
   if (value === "true" || value === "1") return true;
   if (value === "false" || value === "0") return false;
-  throw usage(
-    command,
-    `--${flag} takes true or false, not ${JSON.stringify(value)}`,
-  );
+  return undefined;
 }
 
 // Flags in any position, as `--flag value` or `--flag=value`. `-h` and
@@ -145,18 +147,18 @@ export function parseArgs(argv: readonly string[]): Args {
       continue;
     }
     if (spec.type === "boolean") {
-      booleans.set(
-        name,
-        eq === -1 ? true : parseBoolean(command, name, arg.slice(eq + 1)),
-      );
+      const text = arg.slice(eq + 1);
+      const on = eq === -1 ? true : parseBoolean(text);
+      if (on !== undefined) booleans.set(name, on);
+      else
+        problems.push(
+          `--${name} takes true or false, not ${JSON.stringify(text)}`,
+        );
       continue;
     }
-    const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
-    if (
-      value === undefined ||
-      value === "" ||
-      (eq === -1 && value.startsWith("--"))
-    ) {
+    const value = eq === -1 ? valueAfter(argv, i) : arg.slice(eq + 1);
+    if (eq === -1 && value !== undefined) i++;
+    if (value === undefined || value === "") {
       problems.push(`--${name} needs a value`);
       continue;
     }
