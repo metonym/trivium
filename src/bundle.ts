@@ -38,8 +38,10 @@ const FILE_LIMIT = 20;
 
 // Only `<script src>` and `<link rel=modulepreload|stylesheet|icon>` load
 // with the page; a prefetch or a dynamic import waits, so it's lazy.
-const LINKED =
-  /<(?:script[^>]*\ssrc|link[^>]*\srel="?(?:modulepreload|stylesheet|icon)"?[^>]*\shref)="?([^"\s>]+)/g;
+const TAG = /<(script|link)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+const ATTRIBUTE = /([^\s=>"'/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
+const WITH_PAGE = new Set(["modulepreload", "stylesheet", "icon"]);
+const WHITESPACE = /\s+/;
 const INLINE = /<(style|script)\b[^>]*>([\s\S]*?)<\/\1>/g;
 const LEADING_SLASH = /^\.?\//;
 const LOAD_ORDER: readonly (string | null)[] = ["initial", "lazy", null];
@@ -65,6 +67,24 @@ const sizesOf = (bytes: Uint8Array<ArrayBuffer>): Sizes => ({
   }).length,
 });
 
+function linkedIn(html: string): Set<string> {
+  const linked = new Set<string>();
+  for (const [, tag = "", attributes = ""] of html.matchAll(TAG)) {
+    const values = new Map<string, string>();
+    for (const [, name = "", ...forms] of attributes.matchAll(ATTRIBUTE))
+      values.set(name.toLowerCase(), forms.find((v) => v !== undefined) ?? "");
+    const rel = (values.get("rel") ?? "").toLowerCase().split(WHITESPACE);
+    const url =
+      tag.toLowerCase() === "script"
+        ? values.get("src")
+        : rel.some((name) => WITH_PAGE.has(name))
+          ? values.get("href")
+          : undefined;
+    if (url !== undefined) linked.add(url.replace(LEADING_SLASH, ""));
+  }
+  return linked;
+}
+
 function checkBuild(dir: string, shown: string): void {
   if (!existsSync(join(dir, "index.html"))) {
     throw new TriviumError(
@@ -76,11 +96,7 @@ function checkBuild(dir: string, shown: string): void {
 
 async function measure(dir: string, hash: RegExp) {
   const html = await Bun.file(join(dir, "index.html")).text();
-  const linked = new Set(
-    [...html.matchAll(LINKED)].map((m) =>
-      (m[1] ?? "").replace(LEADING_SLASH, ""),
-    ),
-  );
+  const linked = linkedIn(html);
   const byKey = new Map<string, Asset>();
   const paths = await Array.fromAsync(new Bun.Glob("**/*").scan(dir));
   for (const path of paths.sort()) {
