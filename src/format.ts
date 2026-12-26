@@ -86,8 +86,8 @@ export function byteSize(count: number): string {
 // a minute, since a run takes seconds, not milliseconds.
 export function elapsed(valueMs: number): string {
   if (valueMs < 60_000) return ms(valueMs);
-  const minutes = Math.floor(valueMs / 60_000);
-  return `${minutes} m ${Math.round((valueMs % 60_000) / 1000)} s`;
+  const seconds = Math.round(valueMs / 1000);
+  return `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
 }
 
 // A stopped run's closing line says how far it got, so a partial result
