@@ -156,7 +156,10 @@ export function parseConfig(
       );
       if (label !== undefined && selector !== undefined) {
         element = { label, selector };
-      } else if (label === undefined && selector === undefined) {
+      } else if (
+        config.element.label === undefined ||
+        config.element.selector === undefined
+      ) {
         problems.push("element: expected { label, selector }");
       }
     } else problems.push("element: expected { label, selector }");
