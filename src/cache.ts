@@ -112,7 +112,7 @@ export async function runCache(input: CacheInput): Promise<Outcome> {
   // Only files under the assets path, quoted, in a template literal or in
   // `url()`, since a CDN's files follow that CDN's headers, not the site's.
   const asset = new RegExp(
-    String.raw`(?:^|["'\x60(\s,])\.?\/?(${dir}[\w.-]+\.\w+)`,
+    String.raw`(?:^|["'\x60(\s,])\.?\/?(${dir}[\w.-][\w./-]*\.\w+)`,
     "g",
   );
   const hash = input.config.assets.hash;
