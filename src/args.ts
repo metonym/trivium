@@ -97,8 +97,11 @@ function valueAfter(argv: readonly string[], i: number): string | undefined {
 // The command named in `argv`, if any, for an error raised before the rest
 // parses, so it can say which command it's about.
 export function commandIn(argv: readonly string[]): Command | undefined {
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
     if (isOneOf(COMMANDS, arg)) return arg;
+    const spec = arg.startsWith("--") ? FLAGS.get(arg.slice(2)) : undefined;
+    if (spec?.type === "string" && valueAfter(argv, i) !== undefined) i++;
   }
   return undefined;
 }
