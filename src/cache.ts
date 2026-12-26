@@ -134,8 +134,10 @@ export async function runCache(input: CacheInput): Promise<Outcome> {
     const text = document || TEXT.test(path);
     const body = text ? await response.text() : "";
     if (!text) await response.arrayBuffer();
+    // `search`, since `test` starts a `g` pattern where it last ended.
+    const hashed = path.search(hash) !== -1;
     return {
-      row: { path, ...judge(path, document, hash.test(path), response) },
+      row: { path, ...judge(path, document, hashed, response) },
       body,
     };
   };
