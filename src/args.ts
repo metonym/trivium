@@ -170,7 +170,10 @@ export function parseArgs(argv: readonly string[]): Args {
 
   const help = booleans.get("help") === true;
   const version = booleans.get("version") === true;
-  if (help || version) return { ...EMPTY, command, help, version };
+  const colorOn = booleans.get("color") === true;
+  const colorOff = booleans.get("no-color") === true;
+  const color = colorOn ? true : colorOff ? false : undefined;
+  if (help || version) return { ...EMPTY, command, help, version, color };
   if (problems.length > 0) throw usage(command, problems.join("; "));
 
   const first = positionals[0];
@@ -249,14 +252,12 @@ export function parseArgs(argv: readonly string[]): Args {
   if (command === "compare" && positionals.length < 2) {
     problems.push("needs two builds or URLs to compare, A then B");
   }
-  const colorOn = booleans.get("color") === true;
-  const colorOff = booleans.get("no-color") === true;
   if (colorOn && colorOff)
     problems.push("--color and --no-color disagree: pass one");
   if (problems.length > 0) throw usage(command, problems.join("; "));
 
   return {
-    color: colorOn ? true : colorOff ? false : undefined,
+    color,
     command,
     help,
     version,
